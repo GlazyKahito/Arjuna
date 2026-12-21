@@ -97,7 +97,7 @@ How it works: a small network on top of frozen CLIP ViT-B/16 features plus a coa
 only whether a training video contains a crime, not when. It learned from 1,607 of the 1,610 official training videos, and saw at
 most 20 short windows (32 frames) of each, or the whole video if it is shorter than that. `Arrest050`, `Assault017` and `Robbery077` have no features and were left out. Features and
 settings were picked by 5-fold cross-validation on the training videos (97.2% AUC at telling crime videos from normal ones).
-The test score is the average of 15 networks.
+A first round of settings was stopped after four runs, also on training videos only. The test score is the average of 15 networks.
 
 | Step | Notes |
 |---|---|
