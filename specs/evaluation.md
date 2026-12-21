@@ -68,12 +68,15 @@ Measured 2026-12-21, Windows, RTX 3050.
 | The live system's detector and tracker (813fdd9) | 49.1 | -88.2 | 78.5 | -97.0 | 21 |
 | Same detector, new joining and tracking | 81.1 | 70.9 | 81.6 | 63.6 | 16 |
 | Fine-tuned detector, same joining and tracking with its own settings | 75.0 | 75.0 | 82.8 | 69.6 | 11 |
+| **Not ours:** TrackTacular's published weights, run here | 95.3 | 91.7 | 85.5 | 91.4 | 5 |
 | Published: [EarlyBird](https://github.com/tteepe/EarlyBird) | 92.3 | 89.5 | | | |
 | Published: [TrackTacular](https://github.com/tteepe/TrackTacular) | 95.3 | 91.8 | | | |
 | Published: [MVTrajecter](https://arxiv.org/abs/2509.01157), the best we found | 96.5 | 94.3 | | | |
 
 IDF1 says how well each person keeps one number. MOTA and MODA count mistakes, with and without identity, and fall below 0 when there are more
-mistakes than people. The published scores are copied from tables in papers, not rerun.
+mistakes than people. The rows marked "Published" are copied from papers. TrackTacular's weights were also run here, once, with our
+own code and its authors' settings, and gave the published score (raw detections: 92.1 MODA). They were trained on these 7 cameras, the test frames were used to pick them, and their
+repository has no licence, so they are for comparison only and not part of this project.
 
 - **The live system does not use this.** It needs exact calibration of every camera, and its settings (and the fine-tuned detector) come from this same square.
 - The live tracker finds nearly everyone (28 of 952 missed within 1 m) but reports 2,667 positions for 952. It gives one person several marks and marks spots
