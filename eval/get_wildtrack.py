@@ -8,7 +8,8 @@ URL, SIZE = "https://huggingface.co/datasets/sein123/wildtrack/resolve/main/Wild
 CAMS, FRAMES, out = ["C1", "C3", "C4", "C6"], range(0, 300, 5), Path("data/wildtrack")
 videos = Path("demo")
 if "heldout" in sys.argv:
-    FRAMES = range(300, 600, 5); out = videos = out / "heldout"; out.mkdir(exist_ok=True)
+    FRAMES = range(300, 600, 5); out = videos = out / "heldout"
+out.mkdir(parents=True, exist_ok=True)
 def get(a, b): return subprocess.run(["curl", "-sfL", "--retry", "3", "-r", f"{a}-{b}", URL], capture_output=True, check=True).stdout
 b, files, i, prev, wrap = get(SIZE - 2_000_000, SIZE - 1), {}, 0, 0, 0
 while (i := b.find(b"PK\x01\x02", i)) >= 0:
