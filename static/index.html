@@ -19,6 +19,8 @@ const $ = id => document.getElementById(id), post = u => fetch(u, {method: 'POST
 // Everything put into the page as HTML goes through esc: camera ids, rule names and reasons can contain anything.
 const esc = v => String(v).replace(/[&<>"']/g, ch => `&#${ch.charCodeAt(0)};`);
 const button = (text, url) => `<button data-post="${esc(url)}">${text}</button>`;
+// Words, not a percentage: on video, matches said to be 95% sure were right about 83% of the time (specs/evaluation.md)
+const sure = p => `<span title="An estimate, not checked on enough video yet">${p >= .9 ? 'Strong match' : p >= .5 ? 'Likely' : 'Possible'}</span> `;
 document.addEventListener('click', e => { if (e.target.dataset?.post) post(e.target.dataset.post); });
 const put = (el, html) => { if (el.dataset.h != html) el.innerHTML = el.dataset.h = html; };
 const judge = (c, h, same) => `/cases/${c}/judge?cam=${encodeURIComponent(h.cam)}&track=${h.track}&same=${same}`;
@@ -64,8 +66,8 @@ async function tick() {
     ${button('Dismiss', `/alerts/${a.id}?confirm=false`)}</div>`).join(''));
   put($('cases'), s.cases.map(c => `<div class="item"><b>Case ${c.id}</b> ${esc(c.kind)}, ${esc(c.reason)}: ${c.status}
     ${c.status != 'tracking' ? '' : button('Close', `/cases/${c.id}/close`)}
-    <div class="row">${c.trail.map((h, i) => `<div>${pic(h)}${i && c.status == 'tracking' ? `${Math.round(h.p * 100)}% ${button('Wrong', judge(c.id, h, false))}` : i ? '' : 'marked'}</div>`).join('')}</div>
-    ${c.maybe.length ? `Is this them?<div class="row">${c.maybe.map(h => `<div>${pic(h)}${Math.round(h.p * 100)}%
+    <div class="row">${c.trail.map((h, i) => `<div>${pic(h)}${i && c.status == 'tracking' ? `${sure(h.p)} ${button('Wrong', judge(c.id, h, false))}` : i ? '' : 'marked'}</div>`).join('')}</div>
+    ${c.maybe.length ? `Is this them?<div class="row">${c.maybe.map(h => `<div>${pic(h)}${sure(h.p)}
       ${button('Yes', judge(c.id, h, true))}${button('No', judge(c.id, h, false))}</div>`).join('')}</div>` : ''}</div>`).join(''));
 }
 (async function loop() { try { await tick(); } catch (e) { console.error(e); } setTimeout(loop, 700); })();

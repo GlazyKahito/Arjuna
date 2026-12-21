@@ -3,7 +3,6 @@
 Local only by design: there is no login yet, so it refuses to start on any other address.
 """
 import argparse
-import ipaddress
 import threading
 from pathlib import Path
 
@@ -14,12 +13,13 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 PAGE = Path(__file__).parent / "static"
+HOSTS = ["127.0.0.1", "localhost"]      # the only names the page answers to, and the only ones it may be started on
 
 
 def make_app(engine):
     app = FastAPI()
     app.mount("/static", StaticFiles(directory=PAGE))
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=HOSTS)
 
     @app.middleware("http")
     async def own_page_only(request, call_next):
@@ -87,22 +87,14 @@ def make_app(engine):
     return app
 
 
-def local(host):
-    """Only this machine can reach a loopback address."""
-    try:
-        return host == "localhost" or ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
-
-
 def main():
     p = argparse.ArgumentParser(description="Operator dashboard")
     p.add_argument("config", nargs="?", default="demo/cameras.json")
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, default=8000)
     a = p.parse_args()
-    if not local(a.host):
-        p.error(f"refusing to listen on {a.host}: there is no login, so anyone who can reach this port could follow people. "
+    if a.host not in HOSTS:
+        p.error(f"refusing to listen on {a.host}, only on {' or '.join(HOSTS)}: there is no login, so anyone who can reach this port could follow people. "
                 "Use the machine itself, or see 'Remote access' in specs/system.md")
     from guardrails.engine import Engine
     engine = Engine(a.config)
