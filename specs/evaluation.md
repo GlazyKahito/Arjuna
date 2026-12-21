@@ -53,6 +53,7 @@ It should be run once per change, and each run noted here.
 | 2026-12-21 | 2c81ac6 on Windows | 82.6%; over 11 variations, see above |
 | 2026-12-21 | Fixed mark, first version (mark frozen at once): not kept | 87.2% mean of 11, wrong place 5.2% (before: 89.2% and 4.2%) |
 | 2026-12-21 | Fixed mark, as it is now | 88.7% mean of 11, wrong place 4.3% |
+| 2026-12-21 | Another look model, 2 variations, see "Another person look model". Current model in the same runs: 88.5% | 68.3%; 90.2% with settings fitted on the tuning clip |
 
 ### An unseen test set is still needed
 It must be another place, chosen before anyone looks at a score on it, never used to choose a setting, and run once per
@@ -134,6 +135,28 @@ handoff here, because calibrated cameras share track numbers. On Market-1501, wi
 The Market-1501 figure is from cut-out photos, so the video figure is the one to go by, small as it is. Until there is more, the
 dashboard says "Strong match" (90% or more), "Likely" (50 to 90%) or "Possible", not a percentage it cannot back up.
 
+## Person matching on the official Market-1501 test
+The test everyone reports: 3,368 photos to look up among 19,732, one query at a time, photos of the same person from the same
+camera ignored. `python eval/market_official.py <folder>`:
+
+| Model | Rank-1 | mAP | Rank-1 / mAP after re-ranking |
+|---|---|---|---|
+| In use now (OSNet-AIN, trained on MSMT17 only) | 70.1% | 43.3% | |
+| OSNet-AIN, trained by us on Market-1501 (`train/reid.py`) | 92.7% | 80.6% | 94.5% / 92.5% |
+| @VIT@
+| For comparison, not ours: [PASS](https://github.com/CASIA-IVA-Lab/PASS-reID) ViT-S, the authors' weights scored here | 96.3% | 92.2% | |
+| For comparison, published: [SOLIDER](https://github.com/tinyvision/SOLIDER-REID) Swin-Base | 96.9% | 93.9% | |
+
+- Both of our models were trained on the 751 training people, and only the finished models were scored on the test photos. The
+  OSNet recipe was tried first on 100 training people held back (60.5% to 90.3% mAP on them), then run once on all 751. The larger
+  model uses its authors' settings, for a sixth as long and at twice the learning rate, and was run once. It was stopped and
+  resumed, so a rerun will not give exactly the same model.
+- Both start from weights trained on MSMT17, another labelled set of people, which most published scores do not.
+- Scoring the PASS authors' weights gives their published 96.3% / 92.2%, so the scoring agrees with theirs.
+- Re-ranking (`eval/rerank.py`) uses all the test photos at once. The live system cannot do that, so go by the plain scores.
+- An independent scorer, written separately from the published rules, gives the same numbers for the first two and for PASS.
+- **The system does not use these models.** Tried on video, our OSNet put more people in the wrong place, see "Another person look
+  model" below. The larger one has not been tried there.
 ## Vehicle tracking on traffic video
 Real fixed cameras without ground calibration, so this tests `tracker.py`. Cars are tracked on movement alone. Before and
 after the limit on how far a vehicle may be from where its speed puts it was tightened; same detections (yolo11s):
@@ -276,12 +299,32 @@ A first round of settings was stopped after four runs, also on training videos o
 |---|---|
 | `python -m pytest -q` | Unit tests. No data, weights or GPU needed. One drives the real page in Chrome, and is skipped without it |
 | `python eval/wildtrack_e2e.py [heldout]` | Detections are cached. Add `--fresh` after changing the detector or look model, `--replay` when only `mesh.py` changed |
+| `python train/reid.py full 3.5e-4 20` | Trains OSNet-AIN on Market-1501. Then `python eval/market_features.py weights/osnet_ain_market.pt data/market_trained` and `python eval/market_official.py data/market_trained` |
+| `python train/reid_vit.py train <PASS MSMT17 weights> 20 <save as>` | Trains the larger model. Carries on if stopped. Then `embed <weights> 256 <folder>` and the official test |
+| `python eval/rerank.py <folder> [f\|m]` | Official test after re-ranking. `m`: photo averaged with its mirror image |
 | `python eval/market_mesh.py mesh 0.9 [human]` | Uses cached look vectors from `eval/market_features.py` |
 | `python eval/dashboard_e2e.py <dir>` | Clicks through the real page in Chrome. Start `server.py` first. Passed 9 of 9 on 2026-12-21 (Windows, Chrome). The system followed by itself in that run, so "Yes" was not pressed there; `tests/test_server.py` covers it |
 | `python eval/handoff_reliability.py` | How far to trust the stated probability. Run `wildtrack_e2e.py` on both clips first |
+| `python eval/compare_looks.py` | Another person look model in the whole system, on both clips with moved boxes. Steps are in the file |
 | `python eval/uvh26_val.py <weights> <size> <results.json>` | Vehicle types. Images from `python eval/get_uvh26.py 800 0` |
 | `python eval/traffic_tracking.py <detections.pkl> <tune\|heldout\|mixed>` | Vehicle tracking. Videos from `python eval/get_traffic.py` |
 | `python eval/speed.py` | Detector speed on this machine, and what each speed-up costs |
+
+## Another person look model: not switched
+Measured 2026-12-21 with `eval/compare_looks.py` (Windows, RTX 3050). `osnet_ain_market.pt` is our OSNet-AIN trained on the
+Market-1501 training photos. It scores far higher on Market-1501 (92.7% rank-1, against 70.1%), the place it was trained on.
+**Only 2 variations of each clip** (boxes as found, and moved once), so differences of a few points mean nothing here.
+
+| Model, slope and offset | Tuning clip: right / wrong | Second clip: right / wrong | Automatic follows, both clips: judged / wrong |
+|---|---|---|---|
+| Current, 24.9 / -15.85 | 75.2% / 10.3% | 88.5% / 5.5% | 23 / 4 |
+| New, same settings | 67.8% / 19.8% | 68.3% / 25.8% | 46 / 16 |
+| New, 16.68 / -12.01 fitted on the tuning clip | 73.7% / 11.1% | 90.2% / 4.3% | 3 / 0 |
+
+- **Never swap this file in without changing `calibration.json`.** Strangers look more alike to it on this video (median similarity
+  0.66, against 0.56), and with the current settings 59% of stranger pairs count as more likely the same person (now: 16%).
+- Do not fit it with `market_mesh.py`: that gives 51.64 / -35.22, because it was trained on those very photos.
+- Fitted on the clip it does no better than the current model, and it hardly ever dares to follow by itself.
 
 ## Getting data and weights
 | What | How |
