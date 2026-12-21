@@ -7,6 +7,3 @@ scipy
 onnxruntime
 fastapi
 uvicorn
-lap
-pytest
-playwright

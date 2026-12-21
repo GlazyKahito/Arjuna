@@ -3,10 +3,12 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p weights/plate_det weights/plate_ocr
+# macOS has shasum, most Linux images only sha256sum, Git Bash has both
+if command -v sha256sum >/dev/null; then check() { sha256sum -c -; }; else check() { shasum -a 256 -c -; }; fi
 get() {
-  if ! echo "$2  weights/$1" | shasum -a 256 -c - >/dev/null 2>&1; then
+  if ! echo "$2  weights/$1" | check >/dev/null 2>&1; then
     curl -fL --retry 3 -o "weights/$1" "$3"
-    echo "$2  weights/$1" | shasum -a 256 -c -
+    echo "$2  weights/$1" | check
   fi
 }
 get osnet_ain_msmt17.pth \

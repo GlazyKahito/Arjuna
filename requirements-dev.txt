@@ -1,0 +1,5 @@
+# For the tests and eval/dashboard_e2e.py. The system itself runs without these.
+-r requirements.txt
+pytest
+playwright
+httpx2

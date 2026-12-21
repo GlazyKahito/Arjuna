@@ -25,9 +25,13 @@ Open http://127.0.0.1:8000 and click a person in any camera view to follow them.
 ## Use your own cameras
 Copy `demo/cameras.json`, set each camera's `source` (a video file or an `rtsp://` address), `lat` and `lon`,
 and start the server with that file. The other settings are in [specs/system.md](specs/system.md).
-Do not commit a camera file that contains passwords.
+Keep camera passwords out of it: see `${NAME}` there.
 
 ## How good is it
+**No score covers what this is meant for.** They come from pedestrians in daylight on one Swiss square and one campus. Night,
+rain, Indian streets, vehicles and a real hit-and-run are untested, and hit-and-run alerts have only been tried on simulated
+tracks, so leave `incidents` off. There is no test on a place the system has never seen.
+
 Scores, how they were measured and what is untested: [specs/evaluation.md](specs/evaluation.md).
 
 Working on the code? Start with [AGENTS.md](AGENTS.md).
