@@ -82,8 +82,9 @@ camera ignored. `python eval/market_official.py <folder>`:
 |---|---|---|---|
 | In use now (OSNet-AIN, trained on MSMT17 only) | 70.1% | 43.3% | |
 | OSNet-AIN, trained by us on Market-1501 (`train/reid.py`) | 92.7% | 80.6% | 94.5% / 92.5% |
-| @VIT@
-| For comparison, not ours: [PASS](https://github.com/CASIA-IVA-Lab/PASS-reID) ViT-S, the authors' weights scored here | 96.3% | 92.2% | |
+| **ViT-S/16, trained by us on Market-1501** (`train/reid_vit.py`) | **95.7%** | **90.5%** |  |
+| For comparison, not ours: [PASS](https://github.com/CASIA-IVA-Lab/PASS-reID) ViT-S, the authors' weights scored here | 96.3% | 92.2% | 96.9% / 95.1% |
+| Not ours: the same with taller photos (384 px) | 96.5% | 92.6% | 96.5% / 95.2% |
 | For comparison, published: [SOLIDER](https://github.com/tinyvision/SOLIDER-REID) Swin-Base | 96.9% | 93.9% | |
 
 - Both of our models were trained on the 751 training people, and only the finished models were scored on the test photos. The
@@ -91,7 +92,8 @@ camera ignored. `python eval/market_official.py <folder>`:
   model uses its authors' settings, for a sixth as long and at twice the learning rate, and was run once. It was stopped and
   resumed, so a rerun will not give exactly the same model.
 - Both start from weights trained on MSMT17, another labelled set of people, which most published scores do not.
-- Scoring the PASS authors' weights gives their published 96.3% / 92.2%, so the scoring agrees with theirs.
+- Scoring the PASS authors' weights gives their published 96.3% / 92.2%, so the scoring agrees with theirs. At 384 px they report
+  96.8% / 92.6%: the mAP matches, rank-1 is 0.3 points lower here.
 - Re-ranking (`eval/rerank.py`) uses all the test photos at once. The live system cannot do that, so go by the plain scores.
 - An independent scorer, written separately from the published rules, gives the same numbers for the first two and for PASS.
 - **The system does not use these models.** Tried on video, our OSNet put more people in the wrong place, see "Another person look
@@ -203,6 +205,30 @@ Market-1501 training photos. It scores far higher on Market-1501 (92.7% rank-1, 
   0.66, against 0.56), and with the current settings 59% of stranger pairs count as more likely the same person (now: 16%).
 - Do not fit it with `market_mesh.py`: that gives 51.64 / -35.22, because it was trained on those very photos.
 - Fitted on the clip it does no better than the current model, and it hardly ever dares to follow by itself.
+
+## Published models we tried
+Measured 2026-12-21. Nothing was switched.
+
+**Person detectors for crowds.** WILDTRACK tuning clip, 48 pictures, 684 labelled people at least 64 px tall:
+
+| Model | Size | People found | Clear mistakes a picture | Time a picture, 4 at once |
+|---|---|---|---|---|
+| In use: yolo11s, from 0.4 | 1280 | 57.6% | about 0.27 | about 24 ms |
+| [YOLO26s for crowds](https://huggingface.co/Rokayya/Crowd_Tracking_yolo26s_detector), from 0.5 | 960 | 70.5% | about 0.27 | about 12 ms |
+| [YOLO26n, CrowdHuman](https://huggingface.co/wesjos/YOLO26n-Crowdhuman-FullBody-Detection), from 0.53 | 960 | 70.2% | 0.25 | about 16 ms |
+
+On the second clip (624 people), checked once: yolo11s finds 57.1% and the crowd YOLO26s 78.2%, with the same limits and sizes.
+
+- A "clear mistake" is a box that matches no label and no box of a differently trained detector. The labels leave out many real people.
+- Before switching: tracking scores on both clips, vehicles (it only knows people, so a second model must still find them), and
+  where the feet are (its boxes end lower, which moves people on the ground by about 0.2 m more).
+
+**Vehicle matching.** A [ResNet50 trained on VeRi-776](https://huggingface.co/sarahcalixto/vehicle-reid-veri776) does worse than the model in use:
+
+| Test | In use, rank-1 / mAP | ResNet50, rank-1 / mAP |
+|---|---|---|
+| Simulated street, several cameras, 100 vehicles | 75.5% / 67.9% | 55.5% / 36.8% |
+| UA-DETRAC, one real camera, 154 vehicles | 29.2% / 38.9% | 27.6% / 37.2% |
 
 ## Getting data and weights
 | What | How |
