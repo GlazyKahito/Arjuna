@@ -1,8 +1,6 @@
-import subprocess
 import sys
 import threading
 import time
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -10,7 +8,7 @@ import uvicorn
 from fastapi.testclient import TestClient
 
 from helpers import engine, run
-from server import local, make_app
+from server import HOSTS, main, make_app
 
 PERSON = ("person", .9, (100, 100, 200, 400))
 HOSTILE = """a'"><img src=x onerror=alert(1)>"""
@@ -51,15 +49,18 @@ def test_other_websites_cannot_press_the_buttons(e, web):
     assert web.post("/mark/A?x=.12&y=.35", headers={"origin": "http://127.0.0.1:8000"}).status_code == 200
 
 
-@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::", "example.com"])
-def test_refuses_to_listen_to_other_machines(host):
-    assert not local(host)
+@pytest.mark.parametrize("host", ["0.0.0.0", "192.168.1.5", "::", "example.com", "::1", "127.0.0.2"])
+def test_refuses_to_listen_where_it_would_not_answer(host, monkeypatch, capsys):
+    """Other machines, but also ::1 and 127.0.0.2: it used to start there and then turn every request away."""
+    monkeypatch.setattr(sys, "argv", ["server.py", "--host", host])
+    with pytest.raises(SystemExit):
+        main()
+    assert "there is no login" in capsys.readouterr().err
 
 
-def test_says_why_it_refuses():
-    out = subprocess.run([sys.executable, "server.py", "--host", "0.0.0.0"], capture_output=True, text=True, cwd=Path(__file__).parent.parent)
-    assert out.returncode != 0 and "there is no login" in out.stderr
-    assert local("127.0.0.1") and local("localhost") and local("::1")
+@pytest.mark.parametrize("host", HOSTS)
+def test_answers_wherever_it_may_be_started(host, tmp_path):
+    assert TestClient(make_app(engine(tmp_path)), base_url=f"http://{host}:8000").get("/state").status_code == 200
 
 
 def test_page_in_a_browser(tmp_path):

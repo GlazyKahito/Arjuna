@@ -1,12 +1,13 @@
 # Evaluation
 
 ## Scores to beat
-Measured 2026-12-21. "Right place" means within 2 m of where the person really was.
+Measured 2026-12-21. "Right place" means within 2 m of where the person really was. WILDTRACK scores are the mean and range of
+11 runs with slightly moved boxes, explained below. The Mac has not been measured that way yet. **Compare only with your own machine.**
 
 | Test | What it is | Score |
 |---|---|---|
-| WILDTRACK tuning clip | Real video, dense crowd, 4 overlapping cameras, 38 people | 82.8% right place, 6.1% wrong place, 11.1% no position. Once they moved over 2 m: 74.1% right, 9.3% wrong |
-| WILDTRACK second clip (`heldout`) | Next 30 s of the same square and cameras, 19 people. **Not unseen**, see below | 98.5% right place, 0.5% wrong place, 1.0% no position. Once they moved over 2 m: 97.6% right, 0.5% wrong. (Before the runner fix: 98.8% right, 0.2% wrong) |
+| WILDTRACK tuning clip | Real video, dense crowd, 4 overlapping cameras, 38 people | **Windows, RTX 3050:** 76.8% right place (65 to 88), 8.9% wrong, 14.3% no position. **Mac:** one run, 82.8%, 6.1%, 11.1% |
+| WILDTRACK second clip (`heldout`) | Next 30 s of the same square and cameras, 19 people. **Not unseen**, see below | **Windows, RTX 3050:** 88.7% right place (80 to 96), 4.3% wrong, 7.0% no position. **Mac:** one run, 98.5%, 0.5%, 1.0%. That was a lucky run: the same code gave 82.6% on Windows |
 | Market-1501, automatic only | 1,534 cases, 6 real cameras, no ground calibration | 530 handoffs, 97.4% correct; 15.9% of later sightings linked; 0.9% of cases jumped to a stranger |
 | Market-1501, simulated perfect operator | Same, with yes/no answers | 61.5% linked; 68.7% of cases fully right; 1.9 photos looked at per case |
 
@@ -31,8 +32,17 @@ Moving every box edge by about 1.5 pixels at random, 11 times, with everything e
 | Second | Before | 89.2% (82 to 96) | 4.2% | 6.6% |
 | Second | After | 88.7% (80 to 96) | 4.3% | 7.0% |
 
-"Before" is commit 2c81ac6. "After" fixes the original mark once its track is 5 s old, and lets old looks fade. Running
-both on the same 11 variations can tell a real difference from luck; two single runs cannot.
+"Before" is commit 2c81ac6. "After" fixes the original mark once its track is 5 s old, and lets old looks fade. Both ran on the
+same 11 variations, so each can be compared with its own twin (mean difference in points, with its standard error):
+
+| Clip | Right place | Wrong place | No position |
+|---|---|---|---|
+| Tuning | +0.2 (0.3) | 0.0 (0.2) | -0.1 (0.5) |
+| Second | -0.5 (0.7) | +0.1 (0.4) | +0.4 (0.4) |
+
+**So this fix shows no measurable gain here.** It is in because the code was wrong (a mark could drift to another person, issue
+#6) and a test shows it. The 5 s was chosen after a first version did worse on the second clip, so that clip has been tuned
+on for this too.
 
 ### Runs of the second clip
 It should be run once per change, and each run noted here.
@@ -60,6 +70,8 @@ WILDTRACK clips:
 **The stated probability looks too high above 90%, but twelve handoffs are too few to correct it with.** Most people never need a
 handoff here, because calibrated cameras share track numbers. On Market-1501, with 531 automatic handoffs, 97.4% were right.
 **Decision: `auto` stays at 0.9.** Raising or refitting it on twelve examples would be guessing. Repeat this on more video first.
+The Market-1501 figure is from cut-out photos, so the video figure is the one to go by, small as it is. Until there is more, the
+dashboard says "Strong match" (90% or more), "Likely" (50 to 90%) or "Possible", not a percentage it cannot back up.
 
 ## Commands
 | Command | Notes |
