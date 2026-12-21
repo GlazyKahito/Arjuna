@@ -10,6 +10,10 @@ import numpy as np
 
 WEIGHTS = Path(__file__).parent.parent / "weights"
 KINDS = {0: "person", 1: "vehicle", 2: "vehicle", 3: "vehicle", 5: "vehicle", 7: "vehicle"}
+# What the Indian traffic model tells apart, in its own order (UVH-26, IISc Bengaluru)
+TYPES = ("Hatchback", "Sedan", "SUV", "MUV", "Bus", "Truck", "Three-wheeler", "Two-wheeler", "LCV", "Mini-bus",
+         "Tempo-traveller", "Bicycle", "Van", "Others")
+TRAFFIC_SIZE = 640      # px on the long side, as that model was trained
 MEAN, STD = np.array([.485, .456, .406], np.float32), np.array([.229, .224, .225], np.float32)
 
 
@@ -22,6 +26,7 @@ def device():
 class Detector:
     def __init__(self, weights="yolo11s.pt"):
         self.weights, self.model = weights, None
+        self.traffic = None     # loaded by the first camera with "vehicle_types"
 
     def load(self):
         if self.model is None:
@@ -31,9 +36,29 @@ class Detector:
     def __call__(self, frame, size=1600):
         """size: pixels on the long side. Smaller is faster and misses people far away."""
         self.load()
-        b = self.model.predict(frame, classes=list(KINDS), conf=0.15, imgsz=size, device=device(), verbose=False)[0].boxes
-        return [(KINDS[int(c)], float(p), [int(v) for v in xy])
-                for c, p, xy in zip(b.cls.cpu(), b.conf.cpu(), b.xyxy.cpu())]
+        return [(KINDS[c], p, box) for c, p, box in self._find(self.model, [frame], size, classes=list(KINDS))[0]]
+
+    def vehicles(self, frames, size=TRAFFIC_SIZE):
+        """Vehicles with their Indian type, [("vehicle", confidence, box, type)] for each frame, from a second model."""
+        if self.traffic is None:
+            import torch
+            from ultralytics import YOLO
+            from ultralytics.nn.tasks import DetectionModel
+            state = torch.load(WEIGHTS / "uvh26_yolo11s_safe.pt", weights_only=True)
+            model = YOLO("yolo11s.yaml", verbose=False)
+            model.model = DetectionModel("yolo11s.yaml", nc=len(TYPES), verbose=False)
+            model.model.load_state_dict(state)
+            self.traffic = model
+        # agnostic: one box for a vehicle that looks like two types, not one box for each
+        return [[("vehicle", p, box, TYPES[c]) for c, p, box in found]
+                for found in self._find(self.traffic, frames, size, agnostic_nms=True, iou=0.5)]
+
+    @staticmethod
+    def _find(model, frames, size, **options):
+        where = device()
+        seen = model.predict(frames, conf=0.15, imgsz=size, device=where, quantize=16 if where == "cuda" else None, verbose=False, **options)
+        return [[(int(c), float(p), [int(v) for v in xy]) for c, p, xy in zip(b.cls.cpu(), b.conf.cpu(), b.xyxy.cpu())]
+                for b in (s.boxes for s in seen)]
 
 
 class Embedder:

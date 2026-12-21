@@ -27,6 +27,7 @@ JSON file, see `demo/cameras.json`.
 | `cameras[].ground_points` | Optional, and the best way to calibrate: at least 4 of `[pixel x, pixel y, lat, lon]` on the ground |
 | `cameras[].homography` | Optional instead: 3x3, image pixels to ground metres, in the frame described below |
 | `cameras[].image_size` | Optional, default 1600: long side given to the detector. Smaller is faster and misses people far away |
+| `cameras[].vehicle_types` | `true` names vehicles by Indian type (auto-rickshaw, two-wheeler, hatchback, tempo-traveller...) with a second model, default off. See [tracking.md](tracking.md) |
 | `cameras[].rules` | Optional alert rules, see [detection.md](detection.md) |
 | `neighbours` | Links per camera, default 3 |
 | `max_link_m` | Longest link, default 800 |
