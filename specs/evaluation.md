@@ -73,6 +73,41 @@ handoff here, because calibrated cameras share track numbers. On Market-1501, wi
 The Market-1501 figure is from cut-out photos, so the video figure is the one to go by, small as it is. Until there is more, the
 dashboard says "Strong match" (90% or more), "Likely" (50 to 90%) or "Possible", not a percentage it cannot back up.
 
+## UCF-Crime
+A public benchmark for spotting crimes in CCTV video. **This model is not wired into the live system.** The score is the usual one:
+frame-level AUC over all 290 official test videos pooled together. 50% is guessing, 100% is perfect.
+
+| Model | All 290 test videos | Within the 140 crime videos alone |
+|---|---|---|
+| Ours, 2026-12-21 (Windows, RTX 3050) | **83.31%** | **58.6%** |
+| [VadCLIP](https://arxiv.org/abs/2308.11681) | 88.02% | |
+| [SESAD](https://arxiv.org/abs/2607.10298), the best published score we found | 88.46% | |
+
+**Ours is about 5 points below the best.** The published scores are from the papers' abstracts; we did not run those models.
+
+How to read this:
+- **It mostly tells crime videos from normal ones, not the moment of the crime.** Within the crime videos alone it is only
+  somewhat better than guessing. Knowing perfectly which videos contain a crime, and nothing about when, would already score 81.6%
+  on the main measure.
+- It could not raise live alerts as it is: it compares each moment with the average of the whole video, and smooths over
+  later frames too.
+- One test score is on record (`test_scores.jsonl`). Do not tune on the test set: choose on training videos, then add a row here.
+
+How it works: a small network on top of frozen CLIP ViT-B/16 features plus a coarse motion grid, one score per 32 frames. It is told
+only whether a training video contains a crime, not when. It learned from 1,607 of the 1,610 official training videos, and saw at
+most 20 short windows (32 frames) of each, or the whole video if it is shorter than that. `Arrest050`, `Assault017` and `Robbery077` have no features and were left out. Features and
+settings were picked by 5-fold cross-validation on the training videos (97.2% AUC at telling crime videos from normal ones).
+The test score is the average of 15 networks.
+
+| Step | Notes |
+|---|---|
+| Get the lists | `Anomaly_Train.txt`, `Anomaly_Test.txt` and `Temporal_Anomaly_Annotation_for_Testing_Videos.txt` from [jinmang2/ucf_crime](https://huggingface.co/datasets/jinmang2/ucf_crime), folder `UCF_Crimes-Train-Test-Split`, into `data/crime/ucf_meta/` |
+| Get the models | [openai/clip-vit-base-patch16](https://huggingface.co/openai/clip-vit-base-patch16) into `weights/crime_clip_b16/`, [facebook/dinov2-small](https://huggingface.co/facebook/dinov2-small) into `weights/crime_dinov2_small/` (compared, not picked). Also `pip install transformers==5.27.1` |
+| `python train/ucf_bench_get.py index`, then `test`, then `train` | Downloads. The test videos alone are 8 GB |
+| `python train/ucf_bench_extract.py` | Features. Needs an NVIDIA GPU |
+| `python train/ucf_bench_clean.py` | Optional: deletes downloaded videos whose features are saved |
+| `python train/ucf_bench_train.py select`, then `test clip` | Picks the settings, then trains and scores |
+
 ## Commands
 | Command | Notes |
 |---|---|
