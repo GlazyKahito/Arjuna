@@ -368,3 +368,62 @@ def test_camera_pictures_are_drawn_only_when_somebody_looks(tmp_path, monkeypatc
     assert first[:2] == b"\xff\xd8" and e.cameras["A"].picture() is first and len(drawn) == 1
     e.step()
     assert e.cameras["A"].picture() is not first and len(drawn) == 2
+
+
+class Seen:
+    """Detector whose ordinary model gives the same boxes each time, and whose traffic model gives the listed frames in turn."""
+    def __init__(self, *typed, plain=()):
+        self.typed, self.plain = iter(typed), list(plain)
+
+    def __call__(self, frame, size=None):
+        return self.plain
+
+    def vehicles(self, frames):
+        got = next(self.typed)
+        if isinstance(got, Exception):
+            raise got
+        return [got]
+
+
+def typed_engine(tmp_path, *typed, plain=()):
+    e = engine(tmp_path, look=lambda kind, crops: [LOOK[0] for _ in crops])
+    e.cameras["A"].cfg["vehicle_types"], e.detector = True, Seen(*typed, plain=plain)
+    return e
+
+
+def test_a_vehicle_keeps_the_type_most_frames_agree_on(tmp_path):
+    """The detector flickers between types; the operator sees one, on the case and on its sightings."""
+    names = ("Sedan", .5), ("Hatchback", .9), ("Sedan", .6), ("Sedan", .7), ("Hatchback", .4)
+    e = typed_engine(tmp_path, *[[("vehicle", conf, CAR[2], name)] for name, conf in names], plain=[PERSON, CAR])
+    run(e, 5)
+    kinds = {k["kind"]: i for i, k in e.cameras["A"].tracks.items()}
+    assert len(e.cameras["A"].tracks) == 2                                  # the ordinary model's car is not counted again
+    assert e.describe([("A", kinds["vehicle"])]) == {"type": "Sedan", "model": None}
+    assert e.describe([("A", kinds["person"])]) == {"type": None, "model": None}
+    assert e.mark("A", .5, .25)
+    case = e.state()["cases"][0]
+    assert case["kind"] == "vehicle" and case["type"] == case["trail"][0]["type"] == "Sedan"
+    e.vote("A", kinds["vehicle"], "model", "Maruti Swift", 0.8)             # where a make-and-model recogniser adds its opinion
+    assert e.state()["cases"][0]["model"] == "Maruti Swift"
+
+
+def test_a_camera_whose_traffic_model_fails_still_sees_people_and_vehicles(tmp_path):
+    e = typed_engine(tmp_path, *[FileNotFoundError("uvh26_yolo11s_safe.pt")] * 4, plain=[PERSON, CAR])
+    run(e, 4)
+    assert sorted(k["kind"] for k in e.cameras["A"].tracks.values()) == ["person", "vehicle"]
+    fault = e.state()["faults"][0]
+    assert fault["part"] == "vehicle types" and fault["count"] == 4 and "uvh26" in fault["error"]
+
+
+def test_far_vehicles_are_named_but_only_clear_ones_are_matched(tmp_path):
+    """40 px tall: too small to recognise again, so it gets a number and a type but is not offered as a match."""
+    far, near = ("vehicle", .9, (100, 100, 160, 140), "Bus"), ("vehicle", .9, (600, 300, 800, 400), "Truck")
+    e, offered = typed_engine(tmp_path, *[[far, near]] * 4), []
+    look = e.mesh.observe
+    e.mesh.observe = lambda cam, tid, *a: offered.append(tid) or look(cam, tid, *a)
+    run(e, 4)
+    assert [e.describe([("A", i)])["type"] for i in (1, 2)] == ["Bus", "Truck"] and set(offered) == {2}
+
+
+def test_vehicles_of_a_known_type_still_wait_for_a_human(tmp_path):
+    assert typed_engine(tmp_path).mesh.auto_kinds == ("person",)

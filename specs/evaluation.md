@@ -73,6 +73,63 @@ handoff here, because calibrated cameras share track numbers. On Market-1501, wi
 The Market-1501 figure is from cut-out photos, so the video figure is the one to go by, small as it is. Until there is more, the
 dashboard says "Strong match" (90% or more), "Likely" (50 to 90%) or "Possible", not a percentage it cannot back up.
 
+## Vehicle tracking on traffic video
+Real fixed cameras without ground calibration, so this tests `tracker.py`. Cars are tracked on movement alone. Before and
+after the limit on how far a vehicle may be from where its speed puts it was tightened; same detections (yolo11s):
+
+| Video | IDF1 | MOTA | ID switches |
+|---|---|---|---|
+| UA-DETRAC, 4 tuning videos | 26.8% -> 37.7% | 20.9% -> 21.6% | 105 -> 57 |
+| UA-DETRAC, 4 videos run once at the end | 29.5% -> 42.7% | 24.7% -> 25.1% | 90 -> 91 |
+| VNTraffic (Hanoi junction, 17 s), run once | 40.1% -> 60.3% | 45.0% -> 49.3% | 112 -> 49 |
+
+- An ordinary camera ignores vehicles under 64 px tall, which is most of them here: only 27 to 30% of UA-DETRAC's labelled
+  vehicle sightings are found (59% in VNTraffic). That caps IDF1.
+- Both label sets leave out some vehicles that are visible (two-wheelers and far-away cars), which count as mistakes here. Use
+  the numbers to compare versions, not as the true error rate.
+- UA-DETRAC is China, VNTraffic Vietnam. We found no openly downloadable Indian fixed-camera video with track labels.
+
+## Vehicle types on Indian roads
+IISc's UVH-26 YOLO11-S, used by cameras with `"vehicle_types": true`, on 800 random UVH-26 validation images (Bengaluru CCTV,
+9,433 vehicles), mAP50 / mAP50-95. It works best at 640 px, the size it was trained at: 52.1% / 41.7% over all types,
+against 46.8% / 33.6% at 1280 px. IISc's paper gives 44.9% / 33.9% on its own 400 test images.
+
+| Type | Vehicles | Score |
+|---|---|---|
+| Hatchback | 848 | 62.9% / 53.0% |
+| Sedan | 465 | 52.7% / 46.3% |
+| SUV | 373 | 35.9% / 30.3% |
+| MUV | 207 | 42.8% / 38.2% |
+| Bus | 228 | 74.0% / 54.9% |
+| Truck | 380 | 44.1% / 26.9% |
+| Three-wheeler | 1519 | 90.7% / 75.3% |
+| Two-wheeler | 4646 | 90.2% / 66.0% |
+| LCV | 509 | 68.7% / 53.6% |
+| Mini-bus | 35 | 13.3% / 11.9% |
+| Tempo-traveller | 43 | 56.7% / 48.1% |
+| Bicycle | 101 | 62.4% / 47.4% |
+| Van | 68 | 34.8% / 31.6% |
+| Others | 11 | 0.0% / 0.0% |
+
+On the types that yolo11s also knows (hatchback, sedan, SUV, MUV and van as car; LCV as truck; mini-bus and tempo-traveller as bus):
+
+| Type | Vehicles | yolo11s at 1600 px | UVH-26 model at 640 px |
+|---|---|---|---|
+| Car | 1961 | 81.8% / 64.8% | 85.5% / 73.4% |
+| Two-wheeler | 4646 | 47.9% / 16.4% | 90.2% / 66.0% |
+| Bus | 306 | 54.8% / 42.1% | 74.8% / 55.7% |
+| Truck | 889 | 56.3% / 40.6% | 71.6% / 51.5% |
+| Bicycle | 101 | 27.4% / 8.0% | 62.4% / 47.4% |
+| all | 7903 | 53.6% / 34.4% | 76.9% / 58.8% |
+
+- The rare types (Others, Mini-bus, Van) are weak and rest on few vehicles. SUV and MUV are hard to tell apart from other cars.
+- UVH-26 does not label every parked or distant vehicle, which counts against both models.
+- UVH-26 draws a two-wheeler with its rider, COCO without, so part of yolo11s's low score there is a different idea of the box.
+- 640 px was chosen over 1280 on these same images.
+- On the UA-DETRAC videos run once, a typed camera tracks at 51.4% IDF1 and 78 ID switches (two-wheelers left out, since they are
+  not labelled there) with 55.7% of vehicles found, because it keeps vehicles from 32 px. With the old tracker: 33.8% and 286.
+- It adds about 7 ms a frame in batches of 8 on an RTX 3050 (about 34 ms one frame at a time while the card is shared).
+
 ## Commands
 | Command | Notes |
 |---|---|
@@ -81,6 +138,8 @@ dashboard says "Strong match" (90% or more), "Likely" (50 to 90%) or "Possible",
 | `python eval/market_mesh.py mesh 0.9 [human]` | Uses cached look vectors from `eval/market_features.py` |
 | `python eval/dashboard_e2e.py <dir>` | Clicks through the real page in Chrome. Start `server.py` first. Passed 9 of 9 on 2026-12-21 (Windows, Chrome). The system followed by itself in that run, so "Yes" was not pressed there; `tests/test_server.py` covers it |
 | `python eval/handoff_reliability.py` | How far to trust the stated probability. Run `wildtrack_e2e.py` on both clips first |
+| `python eval/uvh26_val.py <weights> <size> <results.json>` | Vehicle types. Images from `python eval/get_uvh26.py 800 0` |
+| `python eval/traffic_tracking.py <detections.pkl> <tune\|heldout\|mixed>` | Vehicle tracking. Videos from `python eval/get_traffic.py` |
 | `python eval/speed.py` | Detector speed on this machine, and what each speed-up costs |
 
 ## Getting data and weights
