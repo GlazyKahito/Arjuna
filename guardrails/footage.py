@@ -415,7 +415,7 @@ def verdict(r, info=None):
     for kind, v in r.get("missed", {}).items():
         for cam, (found, lost) in sorted(v["cameras"].items()):
             if lost >= 3 and lost > found:
-                out.append(f"{cam}: it missed more {names[kind]} than it found in the pictures you checked. Following cannot work there.")
+                out.append(f"{cam}: it missed more {names[kind]} than it found in the pictures you checked. Following will often fail there.")
     right, of = r.get("lookalikes", (0, 0))
     if of > right:
         out.append(f"{of - right} wrong automatic follow(s) happened while somebody else in view looked even more like the marked person.")
