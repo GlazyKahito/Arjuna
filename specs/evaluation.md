@@ -61,6 +61,22 @@ WILDTRACK clips:
 handoff here, because calibrated cameras share track numbers. On Market-1501, with 531 automatic handoffs, 97.4% were right.
 **Decision: `auto` stays at 0.9.** Raising or refitting it on ten examples would be guessing. Repeat this on more video first.
 
+## Vehicle tracking on traffic video
+Real fixed cameras without ground calibration, so this tests `tracker.py`. Cars are tracked on movement alone. Before and
+after the limit on how far a vehicle may be from where its speed puts it was tightened; same detections (yolo11s):
+
+| Video | IDF1 | MOTA | ID switches |
+|---|---|---|---|
+| UA-DETRAC, 4 tuning videos | 26.8% -> 37.7% | 20.9% -> 21.6% | 105 -> 57 |
+| UA-DETRAC, 4 videos run once at the end | 29.5% -> 42.7% | 24.7% -> 25.1% | 90 -> 91 |
+| VNTraffic (Hanoi junction, 17 s), run once | 40.1% -> 60.3% | 45.0% -> 49.3% | 112 -> 49 |
+
+- An ordinary camera ignores vehicles under 64 px tall, which is most of them here: only 27 to 30% of UA-DETRAC's labelled
+  vehicle sightings are found (59% in VNTraffic). That caps IDF1.
+- Both label sets leave out some vehicles that are visible (two-wheelers and far-away cars), which count as mistakes here. Use
+  the numbers to compare versions, not as the true error rate.
+- UA-DETRAC is China, VNTraffic Vietnam. We found no openly downloadable Indian fixed-camera video with track labels.
+
 ## Commands
 | Command | Notes |
 |---|---|
@@ -69,6 +85,7 @@ handoff here, because calibrated cameras share track numbers. On Market-1501, wi
 | `python eval/market_mesh.py mesh 0.9 [human]` | Uses cached look vectors from `eval/market_features.py` |
 | `python eval/dashboard_e2e.py <dir>` | Clicks through the real page in Chrome. Start `server.py` first. Passed 9 of 9 on 2026-12-21 (Windows, Chrome). The system followed by itself in that run, so "Yes" was not pressed there; `tests/test_server.py` covers it |
 | `python eval/handoff_reliability.py` | How far to trust the stated probability. Run `wildtrack_e2e.py` on both clips first |
+| `python eval/traffic_tracking.py <detections.pkl> <tune\|heldout\|mixed>` | Vehicle tracking. Videos from `python eval/get_traffic.py` |
 | `python eval/speed.py` | Detector speed on this machine, and what each speed-up costs |
 
 ## Getting data and weights
