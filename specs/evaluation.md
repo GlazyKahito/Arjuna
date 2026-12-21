@@ -148,6 +148,23 @@ the same photos made smaller, blurred and compressed. "Answers" is how often it 
 - FGVD is dashcam video, much of it from 2018. Night and high cameras are untested.
 - It is a hint for the operator. It is never used for matching.
 
+## Speed
+Pictures a second, all cameras together, on an RTX 3050 Laptop (4 GB) on 2026-12-21, while other jobs were using the processor.
+`python eval/speed.py 1280 960`:
+
+| `image_size` | Detector alone, 1 / 4 at once | Whole system, 8 people in view: 1 / 4 / 8 cameras | Whole system, dense crowd: 1 / 4 / 8 cameras | Labelled people found |
+|---|---|---|---|---|
+| 1280 | 35 / 56 | 14 / 26 / 26 | 9 / 13 / 13 | 57.5% |
+| 960 | 39 / 100 | 14 / 35 / 32 | 7 / 12 / 13 | 50.6% |
+
+- At the default 5 pictures a second, this machine keeps up with about 5 cameras in an ordinary street at 1280, or 2 in a dense crowd.
+- **The whole system does not reach 60 pictures a second here.** Only the detector does, at 960.
+- A smaller picture misses more people, so the default stays at 1600. "Found" counts only people at least 64 pixels tall.
+- A group size the graphics card has not seen before costs about 2.3 s once. People are now looked at in groups of 8, 32 or 64.
+  Without that, 4 cameras in a dense crowd at 1280 managed 2 pictures a second, not 13.
+- Looking at standing people twice a second and at everyone else every time gave the same tracking scores on both WILDTRACK
+  clips as looking at everyone every time. Once a second made the second clip worse (4.3% to 6.0% wrong), so it was not used.
+
 ## Commands
 | Command | Notes |
 |---|---|
