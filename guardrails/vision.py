@@ -3,6 +3,7 @@
 No face recognition: people are matched on overall look (OSNet-AIN), vehicles on body and paint
 (SigLIP2 vehicle re-ID). Both give unit vectors compared by dot product.
 """
+import os
 from pathlib import Path
 
 import cv2
@@ -26,14 +27,40 @@ class Detector:
     def load(self):
         if self.model is None:
             from ultralytics import YOLO
-            self.model = YOLO(WEIGHTS / self.weights)
+            self.model = YOLO(WEIGHTS / self.weights).model.fuse().eval().to(device())
+            if device() == "cuda":
+                self.model.half()       # same finds, less time
+                last = self.model.model[-1].float()     # but not where boxes are made: half precision is 1 pixel off beyond 1024
+                last.register_forward_pre_hook(lambda _, x: ([f.float() for f in x[0]],))
 
     def __call__(self, frame, size=1600):
-        """size: pixels on the long side. Smaller is faster and misses people far away."""
+        return self.batch([frame], size)[0]
+
+    def batch(self, frames, size=1600):
+        """[(kind, confidence, box)] for each frame. Several cameras together take far less time than one after another.
+        size: pixels on the long side. Smaller is faster and misses people far away."""
+        import torch
+        from ultralytics.utils.nms import non_max_suppression
         self.load()
-        b = self.model.predict(frame, classes=list(KINDS), conf=0.15, imgsz=size, device=device(), verbose=False)[0].boxes
-        return [(KINDS[int(c)], float(p), [int(v) for v in xy])
-                for c, p, xy in zip(b.cls.cpu(), b.conf.cpu(), b.xyxy.cpu())]
+        out = [None] * len(frames)
+        for shape in {f.shape[:2] for f in frames}:
+            same = [i for i, f in enumerate(frames) if f.shape[:2] == shape]
+            r = size / max(shape)
+            h, w = round(shape[0] * r), round(shape[1] * r)
+            down, right = -h % 32, -w % 32              # the model needs multiples of 32: pad evenly with grey
+            top, left = round(down / 2 - 0.1), round(right / 2 - 0.1)
+            x = np.full((len(same), h + down, w + right, 3), 114, np.uint8)
+            for n, i in enumerate(same):
+                x[n, top:top + h, left:left + w] = cv2.resize(frames[i], (w, h))
+            p = next(self.model.parameters())
+            with torch.inference_mode():
+                x = torch.from_numpy(x).to(p.device).flip(3).permute(0, 3, 1, 2).to(p.dtype) / 255      # BGR -> RGB
+                found = non_max_suppression(self.model(x)[0], conf_thres=0.15, iou_thres=0.7, classes=list(KINDS), max_det=300)
+            for i, b in zip(same, found):
+                b = b.float().cpu().numpy()
+                boxes = np.clip((b[:, :4] - (left, top, left, top)) / r, 0, (shape[1], shape[0]) * 2).astype(int).tolist()
+                out[i] = [(KINDS[int(c)], float(p), box) for box, p, c in zip(boxes, b[:, 4], b[:, 5])]
+        return out
 
 
 class Embedder:
@@ -57,15 +84,21 @@ class Embedder:
     def people(self, crops):
         import torch
         self.load()
-        x = np.stack([(cv2.cvtColor(cv2.resize(c, (128, 256)), cv2.COLOR_BGR2RGB) / 255. - MEAN) / STD for c in crops])
-        x = torch.from_numpy(x.astype(np.float32)).permute(0, 3, 1, 2).to(device())
-        with torch.no_grad():
-            return list(torch.nn.functional.normalize(self.person(x), dim=1).cpu().numpy())
+        gpu, out = next(self.person.parameters()).device, []
+        x = np.stack([cv2.resize(c, (128, 256)) for c in crops])
+        mean, std = (torch.tensor(v, device=gpu).view(1, 3, 1, 1) for v in (MEAN, STD))
+        with torch.inference_mode(), torch.autocast(gpu.type, enabled=gpu.type == "cuda"):
+            for i in range(0, len(x), 64):
+                part = torch.from_numpy(x[i:i + 64]).to(gpu).flip(3).permute(0, 3, 1, 2).float() / 255      # BGR -> RGB
+                out.append(torch.nn.functional.normalize(self.person((part - mean) / std).float(), dim=1))
+        return list(torch.cat(out).cpu().numpy())
 
     def vehicles(self, crops, patch=16, limit=256):
         if self.vehicle is None:
             import onnxruntime
-            self.vehicle = onnxruntime.InferenceSession(str(WEIGHTS / "vehicle_reid.onnx"))
+            few = onnxruntime.SessionOptions()
+            few.intra_op_num_threads = max(os.cpu_count() // 4, 1)      # it runs beside the cameras, which need the rest
+            self.vehicle = onnxruntime.InferenceSession(str(WEIGHTS / "vehicle_reid.onnx"), few)
         px = np.zeros((len(crops), limit, patch * patch * 3), np.float32)
         mask, shapes = np.zeros((len(crops), limit), np.int64), np.zeros((len(crops), 2), np.int64)
         for i, c in enumerate(crops):

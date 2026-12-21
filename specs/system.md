@@ -15,6 +15,11 @@ cameras -> detect people/vehicles -> look vector + ground position
 One process runs everything. "Mesh" means the linked graph of cameras, not software running on each
 camera.
 
+Each step takes one picture from every camera. The detector gets them all in one go, and so does the person matcher, which
+is much faster than one after another. A person who stands clear of everyone else, where they stood in the last picture, is
+looked at twice a second; anyone else every time. The vehicle matcher runs beside this on the processor, four vehicles at a
+time, so a vehicle's look arrives a step or more late.
+
 Live streams use the newest frame and drop the rest. Video files are read in order with nothing
 skipped, so they may play slower than real time.
 
@@ -28,6 +33,7 @@ JSON file, see `demo/cameras.json`.
 | `cameras[].homography` | Optional instead: 3x3, image pixels to ground metres, in the frame described below |
 | `cameras[].image_size` | Optional, default 1600: long side given to the detector. Smaller is faster and misses people far away |
 | `cameras[].rules` | Optional alert rules, see [detection.md](detection.md) |
+| `fps` | Pictures taken from every camera each second, default 5. More follows fast movement better and costs time; `python eval/speed.py` shows what this machine can do |
 | `neighbours` | Links per camera, default 3 |
 | `max_link_m` | Longest link, default 800 |
 | `links` | `[a, b, metres]`, for when the road is longer than the straight line |

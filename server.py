@@ -43,9 +43,10 @@ def make_app(engine):
 
     @app.get("/view/{cam}")
     def view(cam: str):
-        if cam not in engine.cameras or not engine.cameras[cam].jpeg:
+        picture = engine.cameras[cam].picture() if cam in engine.cameras else None
+        if not picture:
             raise HTTPException(404)
-        return Response(engine.cameras[cam].jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/crop/{cam}/{track}")
     def crop(cam: str, track: int):
