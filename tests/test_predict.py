@@ -1,7 +1,7 @@
 """Where somebody may show up again. A small town: one long street west to east, with a side street north at every camera."""
 import pytest
 
-from guardrails.predict import Roads, bearing, expect, metres, predict
+from guardrails.predict import Past, Roads, bearing, expect, metres, predict
 
 M = 1 / 111_195         # degrees in a metre, at the equator
 at = lambda east, north=0: (north * M, east * M)
@@ -124,3 +124,43 @@ def test_one_sighting_is_enough():
 def test_seen_twice_at_the_same_camera():
     r = expect(TOWN, CAMS, [("start", 0), ("start", 60)], 0, "walk")
     assert r["measured"] is None and r["cameras"]
+
+
+def test_goes_where_others_went():
+    """Five confirmed trips put a camera first that the map puts last. One does not, against a map that is sure."""
+    ask = lambda trips, **k: expect(TOWN, CAMS, [("start", 0)], 0, "walk", past=Past([("walk", "start", "far east", 500)] * trips), **k)
+    order = lambda r: [c["id"] for c in r["cameras"]]
+    assert order(ask(0))[0] != "far east" and order(ask(5))[0] == "far east"
+    assert order(ask(1, heading=270))[0] == "west" and order(ask(5, heading=270))[0] == "far east"
+    assert ask(5)["learned"] == 5 and ask(0)["learned"] == 0
+
+
+def test_with_past_trips_it_still_adds_up_to_one():
+    past = Past([("walk", "start", "north", 200)] * 3)
+    for waited in (0, 100, 1000):
+        r = expect(TOWN, CAMS, [("start", 0)], waited, "walk", past=past)
+        assert sum(c["p"] for c in r["cameras"]) + r["gone"] == pytest.approx(1)
+
+
+def test_trips_in_another_direction_or_by_another_way_of_travelling_count_less():
+    n = lambda heading, mode="walk": Past([("walk", "start", "north", 200, 0)] * 4).counts(mode, "start", heading).get("north", (0,))[0]
+    assert n(0) == n(None) == 4 and n(90) == 1 and n(0, "vehicle") == 0
+
+
+def test_a_camera_that_should_have_shown_them_by_now_loses_its_past_too():
+    past = Past([("walk", "start", "north", 200)] * 5)
+    p = lambda waited: {c["id"]: c["p"] for c in expect(TOWN, CAMS, [("start", 0)], waited, "walk", past=past)["cameras"]}["north"]
+    assert p(2000) < p(0) / 5
+
+
+def test_past_trips_to_a_camera_that_is_off_or_gone_are_left_out():
+    past = Past([("walk", "start", "north", 200)] * 5 + [("walk", "start", "taken down", 200)] * 5)
+    ids = {c["id"] for c in expect(TOWN, CAMS, [("start", 0)], 0, "walk", past=past, offline={"north"})["cameras"]}
+    assert not ids & {"north", "taken down"}
+
+
+def test_a_camera_beyond_the_map_can_be_learned():
+    cams = {**CAMS, "field": at(500, 500)}
+    r = expect(TOWN, cams, [("start", 0)], 0, "walk", past=Past([("walk", "start", "field", 600)] * 5))
+    c = {c["id"]: c for c in r["cameras"]}["field"]
+    assert r["cameras"][0]["id"] == "field" and c["from"] < 600 < c["to"]

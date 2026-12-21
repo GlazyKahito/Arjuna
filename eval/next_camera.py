@@ -1,7 +1,8 @@
 """Which camera sees them next? Real journeys (eval/get_journeys.py), pretend cameras at random street points.
 
 A camera sees whoever comes within SEES metres. Each time somebody leaves one camera and later reaches another, the methods
-have to name it. People are split in two halves by number: even for tuning, odd held out. usage: next_camera.py tune|heldout [cameras per km2]
+have to name it. People are split in two halves by number: even for tuning, odd held out. What others did is learned only from
+other people's trips at an earlier time. usage: next_camera.py tune|heldout [cameras per km2]
 """
 import json, math, random, sys
 from collections import defaultdict
@@ -10,7 +11,7 @@ from pathlib import Path
 import numpy as np
 sys.path.insert(0, ".")
 from guardrails.mesh import SPEED, Transit, build_graph
-from guardrails.predict import MODES, Roads, bearing, expect, metres, predict
+from guardrails.predict import MODES, Past, Roads, bearing, expect, metres, predict
 
 SEES, LONGEST, AREA = 25.0, 1800.0, 45.0
 DIR = Path("data/journeys")
@@ -18,7 +19,7 @@ DIR = Path("data/journeys")
 
 def losses(half, cams, only, limit=150):
     """[(kind, camera, next camera, seconds between, metres a second in view, heading in view, (the camera
-    before, seconds earlier) or None)], at most `limit` a kind."""
+    before, seconds earlier) or None, time)], at most `limit` a kind."""
     d = np.load(DIR / "journeys.npz", allow_pickle=False)
     meta, points = json.loads(str(d["meta"])), d["points"]
     names, xy = list(cams), np.array([cams[c] for c in cams])
@@ -40,9 +41,9 @@ def losses(half, cams, only, limit=150):
             if not 2 <= gap <= LONGEST: continue
             i = max(a[2] - 1, 0) if a[1] == a[2] else a[1]                  # what the camera could measure while they were in view
             i = max(i, a[2] - 6); t = p[a[2], 0] - p[i, 0]; went = metres(p[i, 1:], p[a[2], 1:])
-            out[kind].append((user, kind, names[a[0]], names[b[0]], gap, went / t if t > 0 and went > 5 else None, bearing(p[i, 1:], p[a[2], 1:]) if went > 5 else None, earlier))
+            out[kind].append((user, kind, names[a[0]], names[b[0]], gap, went / t if t > 0 and went > 5 else None, bearing(p[i, 1:], p[a[2], 1:]) if went > 5 else None, earlier, p[a[2], 0]))
     rng = random.Random(0)
-    return [x for v in out.values() for x in rng.sample(v, min(limit, len(v)))]
+    return [x for v in out.values() for x in rng.sample(v, min(limit, len(v)))] if limit else [x for v in out.values() for x in v]
 
 
 def site(per_km2, seed):
@@ -57,8 +58,9 @@ def site(per_km2, seed):
 def run(job):
     half, per_km2, seed, only, options = job
     roads, cams = site(per_km2, seed); graph = build_graph([{"id": c, "lat": p[0], "lon": p[1]} for c, p in cams.items()])
-    old = {k: Transit(cams, graph, k) for k in SPEED}; rows = []
-    for user, kind, a, b, gap, speed, heading, earlier in losses(half, cams, only):
+    old = {k: Transit(cams, graph, k) for k in SPEED}; rows = []; before = defaultdict(list)
+    for x in losses(half, cams, only, None): before[x[2]].append(x)
+    for user, kind, a, b, gap, speed, heading, earlier, when in losses(half, cams, only):
         k = "person" if kind == "person" else "vehicle"
         usual = SPEED[k] if kind != "bike" else (4.0, .45)
         mu, sd = usual
@@ -70,7 +72,8 @@ def run(job):
                 r = predict(roads, cams, a, 0, v, sd, heading, area=False, driving=MODES[MODE[kind]][4], **{x: y for x, y in o.items() if x != "blend"})
             else:
                 seen = [(earlier[0], 0), (a, earlier[1])] if earlier and name != SHIPPED[0] else [(a, 0)]
-                r = expect(roads, cams, seen, gap / 2 if name == SHIPPED[3] else 0, MODE[kind], heading if name in SHIPPED[2:] else None)
+                past = Past((MODE[kind], x[2], x[3], x[4], x[6]) for x in before[a] if x[0] != user and x[8] < when - 3600) if name in SHIPPED[4:] else None
+                r = expect(roads, cams, seen, gap / 2 if name == SHIPPED[3] else 0, MODE[kind], heading if name in SHIPPED[2:5] else None, past=past, area=False)
             lists[name] = [(c["id"], c["from"], c["to"], c["p"] / max(1 - r["gone"], 1e-9)) for c in r["cameras"]]
         for name, v in lists.items():
             place = next((i for i, x in enumerate(v) if x[0] == b), 999)
@@ -80,13 +83,13 @@ def run(job):
     return rows
 
 
-MODE = {"person": "walk", "bike": "bicycle", "vehicle": "vehicle"}
-SHIPPED = ["from one sighting", "from the last two sightings", "and the direction they left in", "and half of the gap has passed"]
+MODE = {"person": "walk", "bike": "bicycle", "car": "vehicle", "bus": "vehicle"}
+SHIPPED = ["from one sighting", "from the last two sightings", "and the direction they left in", "and half of the gap has passed", "direction and earlier trips of others", "earlier trips, direction not known"]
 
 
 def table(half, per_km2, options=dict.fromkeys(SHIPPED), seeds=(0, 1, 2)):
-    with ProcessPoolExecutor(6) as pool: rows = [r for v in pool.map(run, [(half, per_km2, s, k, options) for k in ("person", "bike", "vehicle") for s in seeds]) for r in v]
-    for kind in ("person", "bike", "vehicle"):
+    with ProcessPoolExecutor(12) as pool: rows = [r for v in pool.map(run, [(half, per_km2, s, k, options) for k in MODE for s in seeds]) for r in v]
+    for kind in MODE:
         mine = [r for r in rows if r[0] == kind]
         if not mine: continue
         print(f"\n{kind}: {sum(r[1] == 'nearest' for r in mine)} losses of {len({r[6] for r in mine})} people, {per_km2:g} cameras per km2")

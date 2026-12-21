@@ -198,6 +198,46 @@ def predict(roads, cameras, last, waited, speed, spread, heading=None, trust=2.0
 # and whether they are bound to streets for cars. Chosen on half of the people in eval/next_camera.py.
 MODES = {"walk": (1.4, 0.45, 400.0, 0.1, False), "bicycle": (4.0, 0.45, 800.0, 0.1, False), "vehicle": (8.0, 0.8, 1000.0, 0.03, True)}
 BLEND = 0.5         # weight of a measured speed against the usual one
+MAP, OTHERWISE = 2.0, 0.25      # the map counts as much as this many confirmed trips; a trip that left in another direction as this much of one
+
+
+class Past:
+    """Where others went from each camera. A map does not know which way people usually go; confirmed trips do.
+    Only teach it trips a human confirmed, so that mistakes do not reinforce themselves. It holds no identities."""
+
+    def __init__(self, trips=()):
+        self.trips = defaultdict(list)      # (mode, camera) -> [(next camera, seconds, heading or None)]
+        for t in trips:
+            self.learn(*t)
+
+    def learn(self, mode, a, b, seconds, heading=None):
+        self.trips[mode, a].append((b, max(float(seconds), 1.0), heading))
+
+    def counts(self, mode, a, heading=None):
+        """{next camera: (trips, their middle time)}. Trips that left the same way as this one count in full."""
+        out = defaultdict(lambda: [0.0, []])
+        for b, seconds, h in self.trips.get((mode, a), ()):
+            alike = heading is None or h is None or math.cos(math.radians(h - heading)) > 0.5
+            out[b][0] += 1 if alike else OTHERWISE
+            out[b][1].append(seconds)
+        return {b: (n, sorted(s)[len(s) // 2]) for b, (n, s) in out.items()}
+
+
+def _with_past(r, counts, waited, speed, spread, last):
+    """Mix what the map says with where others went. r: the map's answer for the moment they were lost."""
+    known = {c["id"]: c for c in r["cameras"]}
+    for c, (_, s) in counts.items():        # further away than the map looks: judged by the time others took
+        known.setdefault(c, {"id": c, "p": 0.0, "metres": round(s * speed), "from": s * math.exp(-1.645 * spread), "to": s * math.exp(1.645 * spread)})
+    seen = 1 - r["gone"]
+    whole = MAP + sum(n for n, _ in counts.values())
+    left = {}
+    for c, k in known.items():
+        share = (MAP * k["p"] / seen + counts.get(c, (0,))[0]) / whole if seen else counts.get(c, (0,))[0] / whole
+        left[c] = seen * share * later(k["metres"], waited, speed, 1.0 if c == last else spread)
+    total = sum(left.values()) + r["gone"]
+    if not total:
+        return r
+    return {**r, "gone": r["gone"] / total, "cameras": sorted(({**k, "p": left[c] / total} for c, k in known.items()), key=lambda c: -c["p"])}
 
 
 def between(roads, a, b, driving=False, reach=6000.0):
@@ -215,10 +255,10 @@ def between(roads, a, b, driving=False, reach=6000.0):
     return before[end][1], path[::-1]
 
 
-def expect(roads, cameras, seen, waited, mode="walk", heading=None, offline=(), miss=0.15):
+def expect(roads, cameras, seen, waited, mode="walk", heading=None, offline=(), miss=0.15, past=None, area=True):
     """The same question again after every sighting. seen: [(camera, seconds), ...], oldest first; `waited` s since the last.
     From two sightings it works out the average speed and the direction they arrived in. A speed that no way explains
-    (too fast for this mode) is not used. heading: compass degrees, if somebody saw which way they went."""
+    (too fast for this mode) is not used. heading: compass degrees, if somebody saw which way they went. past: a Past, if any."""
     speed, spread, usual, back, driving = MODES[mode]
     trail, measured = [], None
     for (a, t0), (b, t1) in zip(seen, seen[1:]):
@@ -232,5 +272,9 @@ def expect(roads, cameras, seen, waited, mode="walk", heading=None, offline=(), 
         heading = bearing(path[i], path[-1]) if metres(path[i], path[-1]) > 5 else None
     if fits:                            # they may have waited somewhere on the way, so this only moves the usual speed
         speed = math.exp((1 - BLEND) * math.log(speed) + BLEND * math.log(measured))
-    r = predict(roads, cameras, seen[-1][0], waited, speed, spread, heading, miss=miss, offline=offline, usual=usual, back=back, driving=driving)
-    return r and {**r, "trail": trail, "measured": measured, "believed": fits, "speed": speed, "heading": heading}
+    ask = lambda waited, area: predict(roads, cameras, seen[-1][0], waited, speed, spread, heading, miss=miss, offline=offline, usual=usual, back=back, driving=driving, area=area)
+    r, last = ask(waited, area), seen[-1][0]
+    learned = {c: v for c, v in past.counts(mode, last, heading).items() if c in cameras and c not in offline} if past and r else {}
+    if learned:
+        r = {**r, **_with_past(ask(0, False), learned, waited, speed, spread, last)}
+    return r and {**r, "learned": round(sum(n for n, _ in learned.values()), 2), "trail": trail, "measured": measured, "believed": fits, "speed": speed, "heading": heading}

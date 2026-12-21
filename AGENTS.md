@@ -57,6 +57,7 @@ Keep the project out of OneDrive and similar synced folders: `.venv/`, `weights/
 | `guardrails/site.py` | One tracker in metres shared by all ground-calibrated cameras |
 | `guardrails/tracker.py` | Tracker for a single camera without ground calibration |
 | `guardrails/mesh.py` | Cases, camera graph, handoff between cameras. Pure logic, no video |
+| `guardrails/predict.py`, `guardrails/witness.py` | Which cameras to watch next, and a witness's words into fields (sends them to Claude; off by default). **Not used by the server yet** |
 | `guardrails/rules.py` | Zone, wrong-way and stopped alerts |
 | `guardrails/incidents.py`, `guardrails/plates.py` | Hit-and-run (off by default, see detection.md) and number plates (**not wired into the engine yet**) |
 | `guardrails/carmodel.py` | Likely brand and model of a car, a hint for the operator (off by default) |

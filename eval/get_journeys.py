@@ -10,7 +10,7 @@ import numpy as np
 BOX = 39.96, 116.28, 40.02, 116.36
 ZIP = "https://download.microsoft.com/download/F/4/8/F4894AA5-FDBC-481E-9285-D5F8C4C4F039/Geolife%20Trajectories%201.3.zip"
 WAYS = "motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street|service|pedestrian|footway|path|cycleway|steps|motorway_link|trunk_link|primary_link|secondary_link|tertiary_link"
-KIND = {"walk": "person", "run": "person", "car": "vehicle", "taxi": "vehicle", "bus": "vehicle", "bike": "bike", "motorcycle": "vehicle"}
+KIND = {"walk": "person", "run": "person", "car": "car", "taxi": "car", "bus": "bus", "bike": "bike", "motorcycle": "car"}
 out = Path("data/journeys")
 
 
