@@ -109,6 +109,7 @@ def train(start, epochs, save, lock=None, height=256, P=16, K=4, lr=8e-4, warm=3
     if os.path.exists(part):                        # carry on where a stopped run left off
         s = torch.load(part, map_location=dev, weights_only=True); begin = s["epoch"]
         net.load_state_dict(s["net"]); opt.load_state_dict(s["opt"]); plan.load_state_dict(s["plan"]); scaler.load_state_dict(s["scaler"])
+        torch.manual_seed(begin); rng = np.random.default_rng(begin)      # or it would see the first rounds' photos again
     for e in range(begin, epochs):
         with turn(lock):
             net.train(); t, total, right = time.time(), 0., 0

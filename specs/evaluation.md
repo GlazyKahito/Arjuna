@@ -86,12 +86,16 @@ camera ignored. `python eval/market_official.py <folder>`:
 | For comparison, not ours: [PASS](https://github.com/CASIA-IVA-Lab/PASS-reID) ViT-S, the authors' weights scored here | 96.3% | 92.2% | |
 | For comparison, published: [SOLIDER](https://github.com/tinyvision/SOLIDER-REID) Swin-Base | 96.9% | 93.9% | |
 
-- Both of our models were trained on the 751 training people with settings fixed beforehand, and the finished models were scored on
-  the test photos. Both start from weights trained on MSMT17, another labelled set of people, which most published scores do not.
+- Both of our models were trained on the 751 training people, and only the finished models were scored on the test photos. The
+  OSNet recipe was tried first on 100 training people held back (60.5% to 90.3% mAP on them), then run once on all 751. The larger
+  model uses its authors' settings, for a sixth as long and at twice the learning rate, and was run once. It was stopped and
+  resumed, so a rerun will not give exactly the same model.
+- Both start from weights trained on MSMT17, another labelled set of people, which most published scores do not.
 - Scoring the PASS authors' weights gives their published 96.3% / 92.2%, so the scoring agrees with theirs.
 - Re-ranking (`eval/rerank.py`) uses all the test photos at once. The live system cannot do that, so go by the plain scores.
-- **None of the new models is used by the system yet.** They have only seen one campus, and the mesh's probabilities are fitted to
-  the current model. A better score here does not prove better tracking.
+- An independent scorer, written separately from the published rules, gives the same numbers for the first two and for PASS.
+- **The system does not use these models.** Tried on video, our OSNet put more people in the wrong place, see "Another person look
+  model" below. The larger one has not been tried there.
 ## Vehicle tracking on traffic video
 Real fixed cameras without ground calibration, so this tests `tracker.py`. Cars are tracked on movement alone. Before and
 after the limit on how far a vehicle may be from where its speed puts it was tightened; same detections (yolo11s):
