@@ -54,12 +54,12 @@ WILDTRACK clips:
 
 | Said | Handoffs | Average said | Right |
 |---|---|---|---|
-| 50 to 90% | 19 | 66% | 79% |
-| 90% or more (followed without asking) | 10 | 95% | 80% |
+| 50 to 90% | 19 | 68% | 79% |
+| 90% or more (followed without asking) | 12 | 95% | 83% |
 
-**The stated probability looks too high above 90%, but ten handoffs are too few to correct it with.** Most people never need a
+**The stated probability looks too high above 90%, but twelve handoffs are too few to correct it with.** Most people never need a
 handoff here, because calibrated cameras share track numbers. On Market-1501, with 531 automatic handoffs, 97.4% were right.
-**Decision: `auto` stays at 0.9.** Raising or refitting it on ten examples would be guessing. Repeat this on more video first.
+**Decision: `auto` stays at 0.9.** Raising or refitting it on twelve examples would be guessing. Repeat this on more video first.
 
 ## Commands
 | Command | Notes |
