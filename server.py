@@ -43,9 +43,10 @@ def make_app(engine):
 
     @app.get("/view/{cam}")
     def view(cam: str):
-        if cam not in engine.cameras or not engine.cameras[cam].jpeg:
+        picture = engine.cameras[cam].picture() if cam in engine.cameras else None
+        if not picture:
             raise HTTPException(404)
-        return Response(engine.cameras[cam].jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+        return Response(picture, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/crop/{cam}/{track}")
     def crop(cam: str, track: int):
@@ -98,8 +99,9 @@ def main():
     from guardrails.engine import Engine
     engine = Engine(a.config)
     engine.detector.load(), engine.embed.load()         # a missing model must stop the start, not the tracking
-    threading.Thread(target=engine.run, daemon=True).start()
+    work = threading.Thread(target=engine.run, daemon=True); work.start()
     uvicorn.run(make_app(engine), host=a.host, port=a.port, log_level="warning")
+    engine.stopping.set(); work.join(10)        # let the last step finish, or its half-done work is logged as a fault
 
 
 if __name__ == "__main__":

@@ -42,6 +42,7 @@ function build(s) {
   if (s.map_tiles) L.tileLayer(s.map_tiles, {attribution: s.map_tiles.includes('openstreetmap.org') ? '© OpenStreetMap' : '', maxZoom: 22, maxNativeZoom: 19}).addTo(map);
   map.fitBounds(s.cameras.map(c => [c.lat, c.lon]), {padding: [40, 40]});
 }
+const name = v => esc(v.model || v.type || '');      // what kind of vehicle, where a camera has vehicle_types on
 async function tick() {
   const s = await (await fetch('/state')).json();
   if (!$('cams').children.length) build(s);
@@ -61,13 +62,13 @@ async function tick() {
     const f = $('f-' + c.id); f.className = here.has(c.id) ? 'here' : watch.has(c.id) ? 'watch' : '';
     f.lastChild.textContent = c.id + (c.offline ? ' (offline)' : '') + (c.failing ? ' (FAILING)' : '') + (c.fps == null ? '' : ` ${c.fps} fps`) + (c.slow ? ', TOO SLOW to follow people reliably' : '') + (c.warning ? '. ' + c.warning : '');
   }
-  put($('alerts'), s.alerts.map(a => `<div class="item"><b>Alert: ${esc(a.rule.replaceAll('_', ' '))}</b> ${esc(a.reason)}<div class="row"><div>${pic({...a, first: a.t})}</div></div>
+  put($('alerts'), s.alerts.map(a => `<div class="item"><b>Alert: ${esc(a.rule.replaceAll('_', ' '))}</b> ${name(a)} ${esc(a.reason)}<div class="row"><div>${pic({...a, first: a.t})}</div></div>
     ${button('Confirm and follow', `/alerts/${a.id}?confirm=true`)}
     ${button('Dismiss', `/alerts/${a.id}?confirm=false`)}</div>`).join(''));
-  put($('cases'), s.cases.map(c => `<div class="item"><b>Case ${c.id}</b> ${esc(c.kind)}, ${esc(c.reason)}: ${c.status}
+  put($('cases'), s.cases.map(c => `<div class="item"><b>Case ${c.id}</b> ${esc(c.kind)}${name(c) && ` (${name(c)})`}, ${esc(c.reason)}: ${c.status}
     ${c.status != 'tracking' ? '' : button('Close', `/cases/${c.id}/close`)}
     <div class="row">${c.trail.map((h, i) => `<div>${pic(h)}${i && c.status == 'tracking' ? `${sure(h.p)} ${button('Wrong', judge(c.id, h, false))}` : i ? '' : 'marked'}</div>`).join('')}</div>
-    ${c.maybe.length ? `Is this them?<div class="row">${c.maybe.map(h => `<div>${pic(h)}${sure(h.p)}
+    ${c.maybe.length ? `Is this them?<div class="row">${c.maybe.map(h => `<div>${pic(h)}${name(h)} ${sure(h.p)}
       ${button('Yes', judge(c.id, h, true))}${button('No', judge(c.id, h, false))}</div>`).join('')}</div>` : ''}</div>`).join(''));
 }
 (async function loop() { try { await tick(); } catch (e) { console.error(e); } setTimeout(loop, 700); })();
