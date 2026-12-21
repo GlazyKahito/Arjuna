@@ -10,6 +10,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from .incidents import Incidents
 from .mesh import Mesh, Transit, build_graph
 from .rules import Rules
 from .site import Ground, Site
@@ -81,6 +82,7 @@ class Engine:
         self.mesh = Mesh(self.transit, CALIBRATION, auto=cfg.get("auto", 0.9),
                          site=[c.id for c in self.cameras.values() if c.ground.H is not None])
         self.site = Site(CALIBRATION)
+        self.incidents = Incidents() if cfg.get("incidents") else None      # experimental, see specs/detection.md
         self.embed = Embedder()
         self.crops = OrderedDict()      # (cam, track) -> jpeg, newest 5000
         self.alerts, self.audit = [], path.parent / "audit.log"
@@ -112,7 +114,31 @@ class Engine:
                     d["id"] = tid
             self._process(cam, frame, [d for d in found if d.get("id") is not None])
         with self.lock:
+            if self.incidents:
+                self._hit_and_run([(cam.id, d) for cam, _, found in seen if cam.id in shared for d in found])
             self.mesh.tick(self.t)
+
+    def _hit_and_run(self, found):
+        """Collisions and people leaving vehicles, from the shared ground positions of calibrated cameras."""
+        best = {}                       # shared id -> its biggest view: one entry per person or vehicle
+        for cam, d in found:
+            tid, (x1, y1, x2, y2) = d.get("id"), d["box"]
+            w = self.site.where(tid) if tid is not None and d["ground"] else None
+            if w and (tid not in best or (x2 - x1) * (y2 - y1) > best[tid][0]):
+                best[tid] = (x2 - x1) * (y2 - y1), {"id": tid, "kind": d["kind"], "x": w[0], "y": w[1], "sd": w[2], "box": d["box"]}
+        for e in self.incidents.update(self.t, [d for _, d in best.values()]):
+            if e["rule"] == "running":  # too common to bother the operator with
+                continue
+            who = {r["role"]: r["id"] for r in e["tracks"]}
+            tid = who.get("possible_driver", who.get("vehicle"))
+            views = [c for c in self.cameras.values() if c.ground.H is not None and tid in c.tracks]
+            if views:
+                self._alert(max(views, key=lambda c: c.tracks[tid]["last"]), tid, e["rule"], e["reason"])
+
+    def _alert(self, cam, tid, rule, reason=""):
+        tr = cam.tracks[tid]
+        self.alerts.append({"id": len(self.alerts) + 1, "cam": cam.id, "track": tid, "t": round(self.t, 1), "rule": rule,
+                            "reason": reason, "kind": tr["kind"], "status": "pending", "seen": tr})
 
     def _detect(self, cam, frame):
         h, w = frame.shape[:2]
@@ -161,8 +187,7 @@ class Engine:
                     owners[tid] = self.mesh.observe(cam.id, tid, tr["kind"], tr["first"], self.t, tr["emb"], tr["path"])
                 x1, y1, x2, y2 = box
                 for rule in cam.rules.check(self.t, tid, kind, ((x1 + x2) / 2 / w, y2 / h)):
-                    self.alerts.append({"id": len(self.alerts) + 1, "cam": cam.id, "track": tid, "t": round(self.t, 1),
-                                        "rule": rule, "kind": kind, "status": "pending", "seen": tr})
+                    self._alert(cam, tid, rule)
             for tid in [k for k, v in cam.tracks.items() if self.t - v["last"] > 900]:
                 del cam.tracks[tid]
                 cam.rules.forget(tid)

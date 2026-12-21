@@ -21,7 +21,7 @@ How to read these:
 ## Commands
 | Command | Notes |
 |---|---|
-| `python -m pytest -q` | Unit tests. **5 in `tests/test_incidents.py` currently fail**: hit-and-run detection is unfinished |
+| `python -m pytest -q` | Unit tests. |
 | `python eval/wildtrack_e2e.py [heldout]` | Detections are cached. Add `--fresh` after changing the detector or look model, `--replay` when only `mesh.py` changed |
 | `python eval/market_mesh.py mesh 0.9 [human]` | Uses cached look vectors from `eval/market_features.py` |
 | `python eval/dashboard_e2e.py <dir>` | Clicks through the real page in Chrome. Start `server.py` first. **Has not yet passed in full** |

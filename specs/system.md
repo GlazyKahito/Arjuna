@@ -30,6 +30,7 @@ JSON file, see `demo/cameras.json`.
 | `neighbours` | Links per camera, default 3 |
 | `max_link_m` | Longest link, default 800 |
 | `links` | `[a, b, metres]`, for when the road is longer than the straight line |
+| `incidents` | `true` turns on experimental hit-and-run alerts, default off. Needs ground-calibrated cameras |
 | `auto` | Probability needed to follow without asking, default 0.9 |
 
 Ground calibration is what makes crowds work. Calibrate every camera that can be.

@@ -52,7 +52,7 @@ async function tick() {
     const f = $('f-' + c.id); f.className = here.has(c.id) ? 'here' : watch.has(c.id) ? 'watch' : '';
     f.lastChild.textContent = c.id + (c.offline ? ' (offline)' : '');
   }
-  put($('alerts'), s.alerts.map(a => `<div class="item"><b>Alert: ${a.rule}</b><div class="row"><div>${pic({...a, first: a.t})}</div></div>
+  put($('alerts'), s.alerts.map(a => `<div class="item"><b>Alert: ${a.rule.replaceAll('_', ' ')}</b> ${a.reason}<div class="row"><div>${pic({...a, first: a.t})}</div></div>
     <button onclick="post('/alerts/${a.id}?confirm=true')">Confirm and follow</button>
     <button onclick="post('/alerts/${a.id}?confirm=false')">Dismiss</button></div>`).join(''));
   put($('cases'), s.cases.map(c => `<div class="item"><b>Case ${c.id}</b> ${c.kind}, ${c.reason}: ${c.status}

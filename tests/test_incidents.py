@@ -2,6 +2,8 @@
 
 Run `python -m tests.test_incidents` for the measured rates; pytest checks they stay above/below the limits.
 """
+import multiprocessing as mp
+
 import numpy as np
 import pytest
 
@@ -217,14 +219,22 @@ def false_alarm(seed, scene):
     return sorted({e["rule"] for e in events} - {"running"})
 
 
+def _job(a):
+    kind, name, seed = a
+    return score_hit(seed, POSITIVE[name]) if kind == "hit" else false_alarm(seed, INNOCENT[name])
+
+
 def report(n=200, n_innocent=60):
     out = {}
-    for name, scene in POSITIVE.items():
-        r = [score_hit(s, scene) for s in range(n)]
+    jobs = [("hit", k, s) for k in POSITIVE for s in range(n)] + [("ok", k, 1000 + s) for k in INNOCENT for s in range(n_innocent)]
+    with mp.get_context("spawn").Pool(3) as pool:
+        done = dict(zip(jobs, pool.map(_job, jobs, chunksize=8)))
+    for name in POSITIVE:
+        r = [done["hit", name, s] for s in range(n)]
         pick = lambda k: [x[k] for x in r if x[k] is not None]
         out[name] = {k: round(float(np.mean(pick(k))), 3) for k in ("collision", "driver_named", "fled", "n_named") if pick(k)}
-    for name, scene in INNOCENT.items():
-        a = [false_alarm(1000 + s, scene) for s in range(n_innocent)]
+    for name in INNOCENT:
+        a = [done["ok", name, 1000 + s] for s in range(n_innocent)]
         out[name] = {"false_alarm_rate": round(sum(map(bool, a)) / n_innocent, 3), "rules": sorted({x for r in a for x in r})}
     out["all_innocent"] = round(float(np.mean([out[k]["false_alarm_rate"] for k in INNOCENT])), 4)
     return out
@@ -245,6 +255,20 @@ def test_uncalibrated_camera_falls_back_to_box_height():
         ev += inc.update(t, [{"id": 1, "kind": "vehicle", "x": None, "y": None, "sd": None, "box": [500, 300, 725, 375]},
                              {"id": 2, "kind": "person", "x": None, "y": None, "sd": None, "box": [100 + 12 * i, 100, 125 + 12 * i, 185]}])
     assert [e for e in ev if e["rule"] in {"collision", "left_vehicle"}] == []
+
+
+def test_only_someone_in_the_cars_path_is_a_victim():
+    """A person who walks up and stops: hit if in the car's line, just waiting at the kerb if 2 m to the side."""
+    def rules(side):
+        inc, ev = Incidents(), []
+        for i in range(60):
+            t = i * 0.2
+            y = side - 1.4 * max(0, 6 - t)
+            ev += inc.update(t, [{"id": 1, "kind": "vehicle", "x": 10 * (t - 6), "y": 0.0, "sd": 0.4, "box": [0, 0, 225, 75]},
+                                 {"id": 2, "kind": "person", "x": 0.0, "y": y, "sd": 0.4, "box": [0, 0, 25, 85]}])
+        return {e["rule"] for e in ev}
+    assert "collision" in rules(0.2)
+    assert "collision" not in rules(-2.0)
 
 
 def test_hit_and_run_rates():

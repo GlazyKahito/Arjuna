@@ -18,6 +18,7 @@ MOVING = 2.5       # m/s a vehicle must be doing to hurt someone
 FOLLOW = 3.5       # s watched after contact before deciding
 RUN = 3.0          # m/s, a sustained run
 FAR = 10.0         # m from the scene that counts as leaving it
+WIDTH = 1.3        # m from the vehicle's line that it can still touch (half a car plus a body)
 BRAKE = 4.0        # m/s lost within 1.5 s, hard braking
 
 
@@ -52,6 +53,11 @@ def at(pts, t):
 
 def dist(a, b):
     return float(np.hypot(*(a - b))) if a is not None and b is not None else math.inf
+
+
+def off_line(p, a, v):
+    """Metres from p to the straight line a vehicle at a drives with velocity v."""
+    return math.inf if p is None or a is None or v is None else abs(float(v[0] * (p[1] - a[1]) - v[1] * (p[0] - a[0]))) / max(float(np.hypot(*v)), 1e-6)
 
 
 class Incidents:
@@ -125,7 +131,7 @@ class Incidents:
                 if gap < CLOSING * (1.5 if kp["kind"] == "vehicle" else 1) or any(
                         c["v"] == v and c["p"] == p and t - c["t"] < 10 for c in self.pending):
                     continue
-                self.pending.append({"t": t, "v": v, "p": p, "xy": pv, "pre": sv, "kind": kp["kind"],
+                self.pending.append({"t": t, "v": v, "p": p, "xy": pv, "vel": vel(kv["pts"], t - 1.5, t), "pre": sv, "kind": kp["kind"],
                                      "pre_p": speed(kp["pts"], t - 2.5, t - 0.3) or 0.0})
 
     def _resolve(self, t):
@@ -159,6 +165,9 @@ class Incidents:
             fall = len(asp[0]) > 1 and len(asp[1]) > 1 and np.median(asp[0]) > 1.4 and np.median(asp[1]) < 1.0
             ps = speed(kp["pts"], tc + 1, tc + FOLLOW)
             stop = c["pre_p"] >= 0.7 and ps is not None and ps < min(0.6, 0.5 * c["pre_p"])
+            if stop and not fall:                   # people also stop at the kerb to let a car pass
+                rest = [p[1:3] for p in window(kp["pts"], tc + 1, tc + FOLLOW)]
+                stop = off_line(np.median(rest, 0), c["xy"], c["vel"]) <= WIDTH
             if 2 * fall + stop + (brake or flee) < 2:
                 return None
             why = ["the person's box went from tall to wide" if fall else "the person stopped dead" if stop else "",
@@ -169,7 +178,7 @@ class Incidents:
         for o in s["occupants"]:                    # people already seen leaving are re-reported as part of a hit
             self.done.discard((c["v"], o))
         s.update(t=tc, xy=c["xy"], hit=True, occupants=[])
-        return self._event(t, "collision", roles, conf, "Possible collision (needs a human check): " + reason + ".", tc)
+        return self._event(t, "collision", roles, conf, "Possible collision, please confirm: " + reason + ".", tc)
 
     @staticmethod
     def _event(t, rule, roles, conf, reason, t_contact=None):
@@ -224,7 +233,7 @@ class Incidents:
                 if gone or far:
                     self.done.add((v, "veh"))
                     out.append(self._event(t, "fled", [(v, "vehicle")], 0.6,
-                                           "The vehicle left the scene of a possible collision" + (" and went out of view." if gone else ".")))
+                                           "The vehicle left the scene of a possible collision" + (" and went out of view" if gone else "") + ". Please confirm."))
             for p in s["occupants"]:
                 while p in self.succ:
                     p = self.succ[p]
