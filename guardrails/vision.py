@@ -4,6 +4,7 @@ No face recognition: people are matched on overall look (OSNet-AIN), vehicles on
 (SigLIP2 vehicle re-ID). Both give unit vectors compared by dot product.
 """
 import os
+from collections import defaultdict
 from pathlib import Path
 
 import cv2
@@ -19,10 +20,14 @@ GROUPS = 8, 32, 64      # people looked at together. A graphics card needs secon
 MEAN, STD = np.array([.485, .456, .406], np.float32), np.array([.229, .224, .225], np.float32)
 
 
-
 def device():
     import torch
     return "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def group(n, where):
+    """How many people to look at together when there are n. Only a processor takes any number without a delay."""
+    return n if where == "cpu" else next(g for g in GROUPS if g >= n)
 
 
 class Detector:
@@ -49,8 +54,10 @@ class Detector:
         from ultralytics.utils.nms import non_max_suppression
         self.load()
         out = [None] * len(frames)
-        for shape in {f.shape[:2] for f in frames}:
-            same = [i for i, f in enumerate(frames) if f.shape[:2] == shape]
+        groups = defaultdict(list)
+        for i, f in enumerate(frames):
+            groups[f.shape[:2]].append(i)
+        for shape, same in ((s, g[k:k + 8]) for s, g in groups.items() for k in range(0, len(g), 8)):      # more may not fit on the card
             r = size / max(shape)
             h, w = round(shape[0] * r), round(shape[1] * r)
             down, right = -h % 32, -w % 32              # the model needs multiples of 32: pad evenly with grey
@@ -121,7 +128,7 @@ class Embedder:
         with torch.inference_mode(), torch.autocast(gpu.type, enabled=gpu.type == "cuda"):
             for i in range(0, len(x), GROUPS[-1]):
                 n = len(x[i:i + GROUPS[-1]])
-                full = np.resize(x[i:i + n], (next(g for g in GROUPS if g >= n), *x.shape[1:]))     # filled up with repeats
+                full = np.resize(x[i:i + n], (group(n, gpu.type), *x.shape[1:]))     # filled up with repeats
                 part = torch.from_numpy(full).to(gpu).flip(3).permute(0, 3, 1, 2).float() / 255      # BGR -> RGB
                 out.append(torch.nn.functional.normalize(self.person((part - mean) / std)[:n].float(), dim=1))
         return list(torch.cat(out).cpu().numpy())

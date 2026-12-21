@@ -17,7 +17,7 @@ camera.
 
 Each step takes one picture from every camera. The detector gets them all in one go, and so does the person matcher, which
 is much faster than one after another. A person who stands clear of everyone else, where they stood in the last picture, is
-looked at twice a second; anyone else every time. The vehicle matcher runs beside this on the processor, four vehicles at a
+looked at twice a second once they have had three looks; anyone else every time. The vehicle matcher runs beside this on the processor, four vehicles at a
 time, so a vehicle's look arrives a step or more late.
 
 Live streams use the newest frame and drop the rest. Video files are read in order with nothing

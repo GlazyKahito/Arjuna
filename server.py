@@ -99,8 +99,9 @@ def main():
     from guardrails.engine import Engine
     engine = Engine(a.config)
     engine.detector.load(), engine.embed.load()         # a missing model must stop the start, not the tracking
-    threading.Thread(target=engine.run, daemon=True).start()
+    work = threading.Thread(target=engine.run, daemon=True); work.start()
     uvicorn.run(make_app(engine), host=a.host, port=a.port, log_level="warning")
+    engine.stopping.set(); work.join(10)        # let the last step finish, or its half-done work is logged as a fault
 
 
 if __name__ == "__main__":

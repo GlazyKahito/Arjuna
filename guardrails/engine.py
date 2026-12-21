@@ -70,7 +70,7 @@ class Camera:
         self.ground, self.tracker, self.rules = Ground(cfg, origin), Tracker(CALIBRATION), Rules(cfg.get("rules"))
         self.tracks, self.boxes, self.view = {}, {}, None      # view: [frame, {track: (box, case, type)}, jpeg once drawn]
         self.latest, self.pos, self.done, self.last_ok = None, 0, False, time.time()
-        self.times, self.failed = deque(maxlen=50), -math.inf       # when frames were processed; when work on one last failed
+        self.times, self.failed = deque(maxlen=1000), -math.inf       # when frames were processed; when work on one last failed
         self.warning = self._misplaced(origin)
         if self.live:
             threading.Thread(target=self._grab, daemon=True).start()
@@ -166,7 +166,7 @@ class Engine:
         self.step_s, self.realtime, self.t = step_s or 1 / cfg.get("fps", 5), realtime, 0.0
         self.readers = ThreadPoolExecutor(min(len(self.cameras), 8))
         self.background, self.looking = None, None      # run() looks at vehicles on the side: (job, [(cam, track)])
-        self.lock, self.took, self.tidied = threading.Lock(), None, -math.inf
+        self.lock, self.took, self.tidied, self.stopping = threading.Lock(), None, -math.inf, threading.Event()
         self.faults, self.fault_lock = {}, threading.Lock()          # part that failed -> what and how often, until acknowledged
 
     def log(self, by="system", **event):
@@ -260,6 +260,18 @@ class Engine:
         needed = self.mesh.claimed | {(a["cam"], a["track"]) for a in self.alerts}
         for key in [k for k, t in self.crop_t.items() if self.t - t > self.crop_s and k not in needed]:
             self.crops.pop(key, None), self.crop_t.pop(key)
+        for cam in self.cameras.values():       # a camera that went offline is not processed, so it cannot tidy up itself
+            self._forget(cam)
+            if cam.times and self.t - cam.times[-1] > self.crop_s:
+                cam.view = None
+        used = {self._key(*k) for k in needed} | {self._key(c.id, tid) for c in self.cameras.values() for tid in c.tracks}
+        for key in [k for k in self.votes if k not in used]:
+            del self.votes[key]
+
+    def _forget(self, cam):
+        for tid in [k for k, v in cam.tracks.items() if self.t - v["last"] > FORGET]:
+            del cam.tracks[tid]
+            cam.rules.forget(tid)
 
     def purge_audit(self):
         """Delete audit entries older than retention.audit_days. Without that setting everything is kept."""
@@ -345,7 +357,8 @@ class Engine:
 
     def _unsure(self, cam, found):
         """People whose look is needed to know who they are. Not those who stand clear of everyone else, where one person
-        stood in the last picture: position settles that. They are looked at again every LOOK_AGAIN seconds."""
+        stood in the last picture: position settles that. They are looked at again every LOOK_AGAIN seconds, once they
+        have the MIN_OBS looks it takes to be matched: nobody may be followed on the strength of one picture."""
         people = [d for d in found if d["kind"] == "person"]
         before = [(tid, b["box"]) for tid, b in cam.boxes.items() if tid in cam.tracks and cam.tracks[tid]["kind"] == "person"]
         if not people or not before or not cam.times or self.t - cam.times[-1] > LOOK_AGAIN:
@@ -356,14 +369,14 @@ class Engine:
             j = same[i].argmax()
             tr = cam.tracks[before[j][0]]
             clear = same[i, j] > 0.5 and np.sum(same[i] > 0.1) == 1 and np.sum(same[:, j] > 0.1) == 1 and apart[i].max() < 0.1
-            if clear and self.t - tr.get("looked", -math.inf) < LOOK_AGAIN - 1e-6:
+            if clear and tr.get("looks", 0) >= MIN_OBS and self.t - tr.get("looked", -math.inf) < LOOK_AGAIN - 1e-6:
                 continue
             unsure.append(d)
         return unsure
 
     def _look_on_the_side(self, seen):
-        """Start on the next few vehicles, from any camera: those with the fewest looks first. After three looks, one
-        every 2 s is enough."""
+        """Start on the next few vehicles, from any camera: first those in a case, then those with the fewest looks, then
+        those that have waited longest. After three looks, one every 2 s is enough."""
         if self.background is None or self.looking is not None:
             return
         waiting = []
@@ -371,16 +384,18 @@ class Engine:
             for d in found:
                 tr = cam.tracks.get(d.get("id"))
                 if tr and d["kind"] == "vehicle" and big_enough(d["box"]) and (tr.get("looks", 0) < 3 or self.t - tr["looked"] >= 2):
-                    waiting.append((tr.get("looks", 0), tr.get("looked", 0), len(waiting), cam, d, tr))
-        waiting = sorted(waiting, key=lambda w: w[:3])[:4]
-        for looks, _, _, _, _, tr in waiting:
-            tr["looks"], tr["looked"] = looks + 1, self.t
+                    order = (cam.id, d["id"]) not in self.mesh.claimed, tr.get("looks", 0), tr.get("looked", tr["first"])
+                    waiting.append((order, len(waiting), cam, d, tr))
+        waiting = sorted(waiting, key=lambda w: w[:2])[:4]
+        for *_, tr in waiting:
+            tr["looks"], tr["looked"] = tr.get("looks", 0) + 1, self.t
         if waiting:
-            job = self.background.submit(self.embed, "vehicle", [w[4]["crop"].copy() for w in waiting])
-            self.looking = job, [(w[3].id, w[4]["id"]) for w in waiting]
+            job = self.background.submit(self.embed, "vehicle", [w[3]["crop"].copy() for w in waiting])
+            self.looking = job, [(w[2].id, w[3]["id"]) for w in waiting]
 
     def _collect_looks(self):
-        """Vehicle looks that were worked out on the side since the last step."""
+        """Vehicle looks that were worked out on the side since the last step. The vehicle may have left by now, so its
+        case, or the search for one, hears about it here and not only when it is seen again."""
         if self.looking is None or not self.looking[0].done():
             return
         (job, keys), self.looking = self.looking, None
@@ -393,6 +408,9 @@ class Engine:
                 tr = self.cameras[cam].tracks.get(tid)
                 if tr:
                     tr["sum"] = FADE * tr["sum"] + e
+                    tr["emb"] = tr["sum"] / np.linalg.norm(tr["sum"])
+                    if tr["clear"] >= MIN_OBS or (cam, tid) in self.mesh.claimed:
+                        self.mesh.observe(cam, tid, tr["kind"], tr["first"], tr["last"], tr["emb"], tr["path"])
 
     def _place(self, cam, frame, raw):
         h, w = frame.shape[:2]
@@ -436,6 +454,7 @@ class Engine:
                     skipped = tr["n"] - tr.get("look_n", tr["n"] - 1) if kind == "person" else 1    # one look stands for these too
                     tr["sum"] = FADE ** skipped * tr["sum"] + (1 - FADE ** skipped) / (1 - FADE) * d["emb"]
                     tr["looked"], tr["look_n"] = self.t, tr["n"]
+                    tr["looks"] = tr.get("looks", 0) + 1
                 if d["ground"]:
                     tr["path"][round(self.t, 2)] = self.site.where(tid)     # all cameras' evidence combined
                     if len(tr["path"]) > 100:
@@ -459,9 +478,7 @@ class Engine:
                 x1, y1, x2, y2 = box
                 for rule in cam.rules.check(self.t, tid, kind, ((x1 + x2) / 2 / w, y2 / h)):
                     self._alert(cam, tid, rule)
-            for tid in [k for k, v in cam.tracks.items() if self.t - v["last"] > FORGET]:
-                del cam.tracks[tid]
-                cam.rules.forget(tid)
+            self._forget(cam)
             cam.boxes = boxes
             names = {tid: self.describe([(cam.id, tid)]) for tid in boxes}
         cam.view = [frame, {tid: (d["box"], owners.get(tid), names[tid]["model"] or names[tid]["type"]) for tid, d in boxes.items()}, None]
@@ -587,7 +604,7 @@ class Engine:
         start, live = time.time(), any(c.live for c in self.cameras.values())
         self.log(action="start", cameras=list(self.cameras), auto=self.mesh.auto)
         purged, self.background = -math.inf, ThreadPoolExecutor(1)
-        while live or not all(c.done for c in self.cameras.values()):
+        while not self.stopping.is_set() and (live or not all(c.done for c in self.cameras.values())):
             began = time.time()
             if live:
                 self.t = began - start
@@ -602,4 +619,5 @@ class Engine:
             if not live:
                 self.t += self.step_s
             if self.realtime:
-                time.sleep(max(0, self.step_s - (time.time() - began)))
+                self.stopping.wait(max(0, self.step_s - (time.time() - began)))
+        self.background.shutdown()
