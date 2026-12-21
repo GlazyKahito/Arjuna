@@ -13,7 +13,7 @@ Measured 2026-12-21. "Right place" means within 2 m of where the person really w
 
 How to read these:
 - WILDTRACK is four overlapping cameras in one square. It tests crowds, not distance between cameras.
-- **There is no unseen test set.** The second clip was called held-out, but a drop in its score (98.8% to 89.1%) led to the
+- **No score here comes from an unseen test set.** The second clip was called held-out, but a drop in its score (98.8% to 89.1%) led to the
   `SPRINT` limit in `site.py`, so it has been used for tuning. It is also the same place, cameras and half hour as the first,
   and cannot show how the system does somewhere new.
 - **One run of either clip says little.** Each is 30 s with 38 and 19 people followed, and a single lost track moves the score
@@ -57,6 +57,16 @@ It should be run once per change, and each run noted here.
 ### An unseen test set is still needed
 It must be another place, chosen before anyone looks at a score on it, never used to choose a setting, and run once per
 release with the date, commit and score added here. The footage described at the end of this page would be best.
+
+**Reserved for this: MEVA** (`python -I eval/get_meva.py`). Four real cameras in the USA, 2018-03-07, 17:00:55 to 17:02:20: G436
+(a road) and G341 (a bus stop), G424 (car parks) and G336 (a drive) about 200 m away. As of 2026-12-21 the detector has not been run on it.
+**Tune nothing on it, and do not open it in `server.py` "just to look": that runs the detector and uses the test up.**
+- It has no usable identity labels: MEVA numbers people separately in each camera. Before the first run, someone must mark by
+  hand who is who, and write down here how it will be scored. Until then it can give no score.
+- Only G436 and G341 have a homography, fitted to the site's 3D ground (half the ground points within 0.4 m and 0.6 m, 95%
+  within 1.7 m and 2.4 m). G336 zooms during the clip, and G424 is metres out where it overlaps G436.
+- The cameras are in step to about 0.5 s, because the file names give the start only to the second. This has not been measured.
+- 85 s, in daylight. It is one more place, not proof for every place.
 
 ## Is 90% really 90%?
 `python eval/handoff_reliability.py` compares the probability the mesh gave each handoff with how often it was right, on both
@@ -182,6 +192,7 @@ Pictures a second, all cameras together, on an RTX 3050 Laptop (4 GB) on 2026-12
 |---|---|
 | Models | `./get_weights.sh` (Windows: run it in Git Bash, after creating `.venv`) |
 | WILDTRACK | `python eval/get_wildtrack.py`, again with `heldout`, then `python eval/get_ground.py` |
+| MEVA, reserved as an unseen test | `python -I eval/get_meva.py`: downloads about 0.7 GB, needs `ffmpeg`. CC BY 4.0, credit in the `cameras.json` it makes. Read "An unseen test set is still needed" first |
 | Market-1501 | [Lekim89/market1501](https://huggingface.co/datasets/Lekim89/market1501), unpacked into `data/market/`, then `python eval/market_features.py` |
 
 The demo videos come from the WILDTRACK script. `guardrails/osnet_ain.py` is from
@@ -195,3 +206,6 @@ In progress: scripts for cameras with gaps between them (`eval/gap_e2e.py`), veh
 Five to ten minutes from two to four neighbouring cameras in India, recorded at the same time, with
 permission and with each camera's location. Best of all with someone acting out the target scene: out
 of a car and into a crowd. No public dataset we found has that on fixed CCTV.
+
+MEVA (above) answers part of this: real neighbouring cameras, recorded at the same time, with their locations. It is not India,
+lasts 85 s, has no one acting out the scene, and does not say who is who across cameras.
