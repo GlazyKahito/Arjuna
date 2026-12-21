@@ -23,6 +23,7 @@ from .site import Ground, Site, to_metres
 from .tracker import Tracker
 from .vision import Detector, Embedder
 
+CAR_TYPES = {"Hatchback", "Sedan", "SUV", "MUV"}       # types that carmodel.py was trained on
 CALIBRATION = calibration.load()        # (slope, offset) per kind: similarity -> log likelihood ratio
 MIN_OBS = 3            # looks needed before a track may be matched
 OFFLINE_AFTER = 10.0   # s without a frame
@@ -151,6 +152,10 @@ class Engine:
         self.site = Site(CALIBRATION)
         self.incidents = Incidents() if cfg.get("incidents") else None      # experimental, see specs/detection.md
         self.embed = Embedder()
+        self.car_models = None          # brand and model as a hint; needs a GPU, 0.2 GB, and "vehicle_types" on the camera
+        if cfg.get("car_models"):
+            from .carmodel import CarModel
+            self.car_models = CarModel()
         self.crops, self.crop_t = OrderedDict(), {}     # (cam, track) -> jpeg, newest 5000; -> when last seen
         self.votes = OrderedDict()      # track (see _key) -> {"type": {name: weight}, "model": {...}}, newest 20000
         self.alerts, self.next_alert, self.expired = [], 1, 0        # waiting for the operator; how many nobody answered
@@ -415,6 +420,12 @@ class Engine:
                     d["emb"] = e
         except Exception as e:      # vehicles then go without a look, and are not matched between cameras; people are unaffected
             self._fault("vehicle look model", e)
+        try:
+            named = [d for d in cars if d.get("type") in CAR_TYPES] if self.car_models else []
+            for d, look in zip(named, self.car_models.look([d["crop"] for d in named]) if named else []):
+                d["look"] = look
+        except Exception as e:
+            self._fault("car model names", e)
         owners, boxes = {}, {}
         with self.lock:
             for d in found:
@@ -443,6 +454,8 @@ class Engine:
                     owners[tid] = self.mesh.observe(cam.id, tid, tr["kind"], tr["first"], self.t, tr["emb"], tr["path"])
                 if d.get("type"):
                     self.vote(cam.id, tid, "type", d["type"], d["conf"])
+                if d.get("look"):
+                    self.name_car(cam.id, tid, d["look"])
                 x1, y1, x2, y2 = box
                 for rule in cam.rules.check(self.t, tid, kind, ((x1 + x2) / 2 / w, y2 / h)):
                     self._alert(cam, tid, rule)
@@ -466,6 +479,15 @@ class Engine:
         self.votes.move_to_end(key)
         if len(self.votes) > 20000:
             self.votes.popitem(last=False)
+
+    def name_car(self, cam_id, tid, look):
+        """Judge brand and model on all views of a track together. One sure view does not decide, and an unsure track has no
+        name, so this replaces the "model" vote instead of adding to it. Hold engine.lock. Never used for matching."""
+        v = self.votes.setdefault(self._key(cam_id, tid), {})
+        views = v.setdefault("views", self.car_models.vote())
+        views.add(look)
+        guess = views.result()
+        v["model"] = {str(guess): guess.conf} if guess else {}
 
     def describe(self, sightings):
         """Winning type and model over one vehicle's [(cam, track)] sightings; None where nothing voted."""

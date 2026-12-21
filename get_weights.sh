@@ -33,6 +33,16 @@ get plate_ocr/cct_s_v2_global_plate_config.yaml \
 get uvh26_yolo11s.pt \
   12dbeb8f6fa207d19446fa652fc4313359fbec267027c8c01641004dcf1d0150 \
   https://huggingface.co/iisc-aim/UVH-26/resolve/main/weights/YOLOv11-S/UVH-26-MV-YOLOv11-S.pt
+# Car brand and model hint, for sites with "car_models" (google/siglip, Apache-2.0, 813 MB). Its small classifier,
+# weights/carmodel.npz, comes from eval/carmodel_eval.py --save
+siglip=https://huggingface.co/google/siglip-base-patch16-224/resolve/7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed
+mkdir -p weights/siglip_base
+get siglip_base/config.json \
+  cd85b3d28829722820bcb89a2cfbb4160e55fd359249a3044da724166a8d9688 \
+  $siglip/config.json
+get siglip_base/model.safetensors \
+  2c63cb7d1f2e95ba501893cbb8faeb4ea9a3af295498d35097126228659c2af8 \
+  $siglip/model.safetensors
 # The person and vehicle type models are published as Python pickles. Keep only their tensors.
 py=.venv/bin/python; [ -x "$py" ] || py=.venv/Scripts/python.exe    # Windows
 [ -f weights/osnet_ain_msmt17_safe.pt ] || "$py" eval/convert_osnet.py

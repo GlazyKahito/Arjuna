@@ -130,6 +130,24 @@ On the types that yolo11s also knows (hatchback, sedan, SUV, MUV and van as car;
   not labelled there) with 55.7% of vehicles found, because it keeps vehicles from 32 px. With the old tracker: 33.8% and 286.
 - It adds about 7 ms a frame in batches of 8 on an RTX 3050 (about 34 ms one frame at a time while the card is shared).
 
+## Car brand and model
+`guardrails/carmodel.py`: a small classifier on frozen SigLIP vectors, trained on 7,942 car photos from Indian roads (FGVD) and
+1,682 from Wikimedia Commons. It knows 59 models. Tested on 1,906 FGVD cars that are not in training; rows below 'as filmed' are
+the same photos made smaller, blurred and compressed. "Answers" is how often it is sure enough to say something:
+
+| Width of the car | Brand, best guess | Model, best guess | Brand: answers, right | Model: answers, right |
+|---|---|---|---|---|
+| As filmed (median 236 px) | 78% | 66% | 56%, 91% | 38%, 91% |
+| 200 px | 75% | 67% | 64%, 89% | 41%, 92% |
+| 100 px | 56% | 44% | 23%, 90% | 13%, 93% |
+| 60 px | 41% | 23% | never | never |
+
+- FGVD holds some scenes twice, and its own split has 17% of test cars in training too. Those were taken out.
+- Missing: Nexon, Punch, Tiago, Altroz, Seltos, XUV700 and most cars launched since 2019. A car nobody could name still got a
+  brand 20% of the time and a model 6%. Amaze is often read as Dzire, and Dzire as Swift.
+- FGVD is dashcam video, much of it from 2018. Night and high cameras are untested.
+- It is a hint for the operator. It is never used for matching.
+
 ## Speed
 Pictures a second, all cameras together, on an RTX 3050 Laptop (4 GB) on 2026-12-21, while other jobs were using the processor.
 `python eval/speed.py 1280 960`:

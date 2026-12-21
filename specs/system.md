@@ -35,6 +35,7 @@ JSON file, see `demo/cameras.json`.
 | `cameras[].vehicle_types` | `true` names vehicles by Indian type (auto-rickshaw, two-wheeler, hatchback, tempo-traveller...) with a second model, default off. See [tracking.md](tracking.md) |
 | `cameras[].rules` | Optional alert rules, see [detection.md](detection.md) |
 | `fps` | Pictures taken from every camera each second, default 5. More follows fast movement better and costs time; `python eval/speed.py` shows what this machine can do |
+| `car_models` | `true` adds a likely brand and model, such as "Maruti Suzuki Swift?", to cars in cameras with `vehicle_types`. Default off. Needs a graphics card and `weights/carmodel.npz`, which `eval/carmodel_eval.py --save` makes. See [evaluation.md](evaluation.md) |
 | `neighbours` | Links per camera, default 3 |
 | `max_link_m` | Longest link, default 800 |
 | `links` | `[a, b, metres]`, for when the road is longer than the straight line |
