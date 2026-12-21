@@ -15,6 +15,7 @@ KINDS = {0: "person", 1: "vehicle", 2: "vehicle", 3: "vehicle", 5: "vehicle", 7:
 TYPES = ("Hatchback", "Sedan", "SUV", "MUV", "Bus", "Truck", "Three-wheeler", "Two-wheeler", "LCV", "Mini-bus",
          "Tempo-traveller", "Bicycle", "Van", "Others")
 TRAFFIC_SIZE = 640      # px on the long side, as that model was trained
+GROUPS = 8, 32, 64      # people looked at together. A graphics card needs seconds for a group size it has not seen before, so use few
 MEAN, STD = np.array([.485, .456, .406], np.float32), np.array([.229, .224, .225], np.float32)
 
 
@@ -102,6 +103,9 @@ class Embedder:
             person = osnet_ain_x1_0(num_classes=1, pretrained=False)
             person.load_state_dict(torch.load(WEIGHTS / "osnet_ain_msmt17_safe.pt", weights_only=True), strict=False)
             self.person = person.eval().to(device())
+            if device() == "cuda":
+                for n in GROUPS:
+                    self.people([np.zeros((256, 128, 3), np.uint8)] * n)
 
     def __call__(self, kind, crops):
         if not crops:
@@ -115,9 +119,11 @@ class Embedder:
         x = np.stack([cv2.resize(c, (128, 256)) for c in crops])
         mean, std = (torch.tensor(v, device=gpu).view(1, 3, 1, 1) for v in (MEAN, STD))
         with torch.inference_mode(), torch.autocast(gpu.type, enabled=gpu.type == "cuda"):
-            for i in range(0, len(x), 64):
-                part = torch.from_numpy(x[i:i + 64]).to(gpu).flip(3).permute(0, 3, 1, 2).float() / 255      # BGR -> RGB
-                out.append(torch.nn.functional.normalize(self.person((part - mean) / std).float(), dim=1))
+            for i in range(0, len(x), GROUPS[-1]):
+                n = len(x[i:i + GROUPS[-1]])
+                full = np.resize(x[i:i + n], (next(g for g in GROUPS if g >= n), *x.shape[1:]))     # filled up with repeats
+                part = torch.from_numpy(full).to(gpu).flip(3).permute(0, 3, 1, 2).float() / 255      # BGR -> RGB
+                out.append(torch.nn.functional.normalize(self.person((part - mean) / std)[:n].float(), dim=1))
         return list(torch.cat(out).cpu().numpy())
 
     def vehicles(self, crops, patch=16, limit=256):

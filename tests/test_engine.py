@@ -427,3 +427,28 @@ def test_far_vehicles_are_named_but_only_clear_ones_are_matched(tmp_path):
 
 def test_vehicles_of_a_known_type_still_wait_for_a_human(tmp_path):
     assert typed_engine(tmp_path).mesh.auto_kinds == ("person",)
+
+
+def test_people_are_looked_at_in_a_few_fixed_group_sizes():
+    """A new group size costs the graphics card seconds, and in a crowd the number of people changes all the time."""
+    torch = pytest.importorskip("torch")
+    from guardrails import vision
+    seen, e = set(), vision.Embedder()
+
+    class Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.w = torch.nn.Parameter(torch.ones(1))
+
+        def forward(self, x):
+            seen.add(len(x))
+            return x.mean((2, 3)) * self.w
+
+    e.person = Model()
+    crops = [np.full((40, 20, 3), (v, 100, 200), np.uint8) for v in range(1, 151)]
+    alone = [e("person", [c])[0] for c in crops[:3]]
+    for n in (1, 7, 9, 31, 33, 64, 65, 150):
+        looks = e("person", crops[:n])
+        assert len(looks) == n and np.allclose(looks[0], alone[0], atol=1e-5)
+    assert np.allclose(looks[:3], alone, atol=1e-5) and not np.allclose(looks[0], looks[149], atol=1e-2)
+    assert seen <= set(vision.GROUPS)
