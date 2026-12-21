@@ -82,6 +82,7 @@ def photos(prefix):
 
 
 def main():
+    OUT.mkdir(parents=True, exist_ok=True)
     credits = open(OUT / "credits.jsonl", "a", encoding="utf-8")
     for brand, models in CARS.items():
         for model, prefixes in models.items():
