@@ -182,10 +182,15 @@ frame-level AUC over all 290 official test videos pooled together. 50% is guessi
 | Model | All 290 test videos | Within the 140 crime videos alone |
 |---|---|---|
 | Ours, 2026-12-21 (Windows, RTX 3050) | **83.31%** | **58.6%** |
-| [VadCLIP](https://arxiv.org/abs/2308.11681) | 88.02% | |
+| **Not ours:** VadCLIP's published weights on our features, run here | 85.74% | 65.18% |
+| **Not ours:** VadCLIP's published weights and features, run here | 88.01% | 70.22% |
+| [VadCLIP](https://arxiv.org/abs/2308.11681), as published | 88.02% | 70.23% |
 | [SESAD](https://arxiv.org/abs/2607.10298), the best published score we found | 88.46% | |
 
-**Ours is about 5 points below the best.** The published scores are from the papers' abstracts; we did not run those models.
+**Ours is about 5 points below the best.** Running VadCLIP's weights gives its published score, so our scoring agrees with theirs.
+Its training code keeps the version that does best on the test videos, and ours was chosen on training videos only, so its lead
+may be partly luck. Our features also differ from what it expects (other crop, every 32 frames instead of 16), which probably costs it the
+2.3 points between the two rows. SESAD's score is from its abstract; we did not run it.
 
 How to read this:
 - **It mostly tells crime videos from normal ones, not the moment of the crime.** Within the crime videos alone it is only
