@@ -146,10 +146,11 @@ camera ignored. `python eval/market_official.py <folder>`:
 |---|---|---|---|
 | In use now (OSNet-AIN, trained on MSMT17 only) | 70.1% | 43.3% | |
 | OSNet-AIN, trained by us on Market-1501 (`train/reid.py`) | 92.7% | 80.6% | 94.5% / 92.5% |
-| **ViT-S/16, trained by us on Market-1501** (`train/reid_vit.py`) | **95.7%** | **90.5%** |  |
+| **ViT-S/16, trained by us on Market-1501** (`train/reid_vit.py`) | **95.7%** | **90.5%** | 96.1% / 94.3% |
 | For comparison, not ours: [PASS](https://github.com/CASIA-IVA-Lab/PASS-reID) ViT-S, the authors' weights scored here | 96.3% | 92.2% | 96.9% / 95.1% |
 | Not ours: the same with taller photos (384 px) | 96.5% | 92.6% | 96.5% / 95.2% |
-| For comparison, published: [SOLIDER](https://github.com/tinyvision/SOLIDER-REID) Swin-Base | 96.9% | 93.9% | |
+| Not ours: [SOLIDER](https://github.com/tinyvision/SOLIDER-REID) Swin-Base, the authors' weights scored here (published: 96.9% / 93.9%) | 96.8% | 93.9% | |
+| Not ours: PASS at 384 px and SOLIDER together, equal weight | 97.3% | 94.4% | |
 
 - Both of our models were trained on the 751 training people, and only the finished models were scored on the test photos. The
   OSNet recipe was tried first on 100 training people held back (60.5% to 90.3% mAP on them), then run once on all 751. The larger
@@ -158,6 +159,8 @@ camera ignored. `python eval/market_official.py <folder>`:
 - Both start from weights trained on MSMT17, another labelled set of people, which most published scores do not.
 - Scoring the PASS authors' weights gives their published 96.3% / 92.2%, so the scoring agrees with theirs. At 384 px they report
   96.8% / 92.6%: the mAP matches, rank-1 is 0.3 points lower here.
+- The last row joins the vectors of two published models. The pair and the weights were written down before SOLIDER was scored. The
+  scripts for running SOLIDER are not in this repository. Averaging with the mirror image gives our ViT-S 96.0% / 90.7%.
 - Re-ranking (`eval/rerank.py`) uses all the test photos at once. The live system cannot do that, so go by the plain scores.
 - An independent scorer, written separately from the published rules, gives the same numbers for the first two and for PASS.
 - **The system does not use these models.** Tried on video, our OSNet put more people in the wrong place, see "Another person look
