@@ -87,3 +87,31 @@ def test_cars_in_a_dense_flow_keep_their_numbers():
             true.setdefault((lane, i), []).append(tid)
     kept = sum(max(ids.count(t) for t in set(ids)) for ids in true.values()) / sum(map(len, true.values()))
     assert kept > 0.9
+
+
+def drive(paths, fps, sd, seconds=8, cams=("A", "B")):
+    """Numbers given to vehicles moving along paths(t), not looked at yet (looks come later, from the side)."""
+    rng, site = np.random.default_rng(0), Site(CAL)
+    ids = [[] for _ in paths]
+    for i in range(int(seconds * fps)):
+        views = {cam: [{"kind": "vehicle", "conf": 0.8, "emb": None, "ground": (*(np.array(p(i / fps)) + rng.normal(0, sd / 2, 2)), sd)} for p in paths]
+                 for cam in cams}
+        site.update(i / fps, views)
+        for cam in cams:
+            for n, d in enumerate(views[cam]):
+                ids[n].append(d["id"])
+    return ids
+
+
+def test_vehicles_keep_their_number_before_their_look_is_known():
+    """A parked van on the demo clips (2 pictures a second) got a new number at every picture."""
+    for fps, sd in ((2, 0.5), (5, 0.5), (5, 1.5)):
+        for path in (lambda t: (5, 5), lambda t: (-40 + 12 * t, 0)):
+            assert kept(drive([path], fps, sd)[0]) == 1, (fps, sd)
+
+
+def test_vehicles_side_by_side_stay_apart():
+    parked = drive([lambda t: (0, 0), lambda t: (3, 0), lambda t: (6, 0)], 5, 0.5)
+    assert all(kept(ids) == 1 for ids in parked) and len({ids[0] for ids in parked}) == 3
+    passing = drive([lambda t: (-40 + 10 * t, 0), lambda t: (40 - 10 * t, 4)], 5, 0.5)
+    assert all(kept(ids) == 1 for ids in passing) and passing[0][0] != passing[1][0]

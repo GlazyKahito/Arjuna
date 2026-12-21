@@ -13,7 +13,7 @@ HOLD = {"person": 5.0, "vehicle": 3.0}      # s a track survives unseen
 ACCEL = {"person": 1.0, "vehicle": 5.0}     # m/s^2, how abruptly things change speed
 TOP = {"person": 7.0, "vehicle": 30.0}      # m/s
 SPRINT = 0.6     # s since last seen, in which a sudden run is believed
-NEW = 0.03                                  # density (per m^2) of things that are not tracked yet
+NEW = {"person": 0.03, "vehicle": 0.002}      # density (per m^2) of things that are not tracked yet
 LOOKS = 0.6                                 # appearance counts for less than in isolation: frames repeat
 
 
@@ -139,7 +139,7 @@ class Site:
         a, b, c, d = P[..., 0, 0] + s2, P[..., 0, 1], P[..., 1, 0], P[..., 1, 1] + s2      # the 2x2 covariance, one per pair
         x, y = np.moveaxis(g[:, :2] - np.stack([k["x"][:2] for k in tracks])[:, None], -1, 0)
         det = a * d - b * c
-        out = -0.5 * (d * x * x - (b + c) * x * y + a * y * y) / det - np.log(2 * math.pi * np.sqrt(det) * NEW)
+        out = -0.5 * (d * x * x - (b + c) * x * y + a * y * y) / det - np.log(2 * math.pi * np.sqrt(det) * NEW[kind])
         rows, cols = [r for r, k in enumerate(tracks) if k["looks"]], [n for n, d in enumerate(dets) if d["emb"] is not None]
         if rows and cols:
             # a track's look in this camera, or else its best match among the other cameras

@@ -16,6 +16,10 @@ Each step, camera by camera:
    7 m/s, looking like the track, and seen in the last 0.6 s.
 4. Anything left with confidence of 0.4 or more starts a new track.
 
+How easily something counts as new depends on how common new things are: `NEW` in `site.py`, 0.03 per m² for people in a crowd and
+0.002 for vehicles. With 0.03 for both, a vehicle whose speed was not known yet got a new number at every picture: always at 2
+pictures a second, and at 5 a second when far away. 0.002 was chosen by reasoning (vehicles are large and few), not fitted.
+
 A person unseen for 5 s (a vehicle for 3 s) is dropped. If they come back, the mesh reconnects them.
 
 A box with no usable ground position gets no number in a calibrated camera, so it cannot be followed.
