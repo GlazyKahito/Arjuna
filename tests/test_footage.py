@@ -90,6 +90,12 @@ def test_warns_when_two_cameras_show_the_same_place():
     assert r["together"] == [["A", "B", 2]] and any("same place" in line for line in F.verdict(r))
 
 
+def test_two_people_in_different_pairs_are_enough_and_one_is_not():
+    ask = [{"mark": ["A", 1], "options": [["B", 1], ["C", 1]], "did": [], "together": [0, 1]}]
+    warned = lambda picked: any("same place" in line for line in F.verdict(F.result(ask, {"0": picked})))
+    assert warned([0, 1]) and not warned([0])
+
+
 def test_no_such_warning_when_you_did_not_pick_them():
     r = answered(([], [0], []), ([], [0], [1]))
     assert r["together"] == [] and not any("same place" in line for line in F.verdict(r))

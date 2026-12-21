@@ -254,7 +254,7 @@ def close_calls(tape, mark, did):
 
 def questions(tape, people=20, seed=0):
     """Random people, each with the tracks the system linked to them and the ones that look most like them, in random order.
-    After those, up to FEW more whom it followed by itself: that is rare, and the mistake that matters most."""
+    After those, at least FEW more (if there are) whom it followed by itself: that is rare, and the mistake that matters most."""
     rng, ask = random.Random(seed), []
     usable = [k for k, v in tape.tracks.items() if v["kind"] == "person" and v["last"] - v["first"] >= SHORT and v["look"] is not None and tape.pictures.get(k)]
     by_cam = defaultdict(list)
@@ -265,7 +265,7 @@ def questions(tape, people=20, seed=0):
     marks = [v[i] for i in range(max(map(len, by_cam.values()), default=0)) for v in by_cam.values() if i < len(v)]     # every camera in turn
     followed = 0
     for n, mark in enumerate(marks[:people + SEARCH]):
-        if n >= people and followed >= FEW:
+        if n >= people and followed >= max(FEW, people // 2):
             break
         did = follow(tape, mark)
         m = tape.tracks[mark]
@@ -351,9 +351,10 @@ def verdict(r, info=None):
         out.append("Most of its questions were about the wrong person, so expect to answer No often.")
     if both["people"] >= FEW and both["share"] < 0.5:      # the true share is lower still, see specs/footage.md
         out.append("It misses more than half of the times someone appears again. Do not rely on it to notice them.")
-    for a_, b_, n in r.get("together", ()):
-        if n >= 2:          # one could be a slip of the finger
-            out.append(f"{a_} and {b_} show the same place: you found {n} people in both at the same moment. It thinks they are a walk apart, so it cannot link them. Map both cameras, see specs/system.md")
+    pairs = r.get("together", ())
+    if sum(n for *_, n in pairs) >= 2:          # one could be a slip of the finger
+        names = ", ".join(f"{a_} and {b_}" for a_, b_, _ in pairs)
+        out.append(f"These cameras show the same place: {names}. You found the same person in both at the same moment. The system thinks they are a walk apart, so it cannot link them. Map them, see specs/system.md")
     right, of = r.get("lookalikes", (0, 0))
     if of > right:
         out.append(f"{of - right} wrong automatic follow(s) happened while somebody else in view looked even more like the marked person.")

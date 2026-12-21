@@ -19,9 +19,11 @@ Vehicles are **not** checked yet, only people.
 | Same number in two mapped cameras, right | Yes |
 | Asked you, and it was them | Yes, roughly |
 | Seen again, and it noticed or asked | **Only as "at best".** You see eight pictures a person, so whoever it missed among the others stays hidden |
-| Two cameras show the same place | Yes. It comes from your own clicks: you found the same person in both at the same moment |
+| These cameras show the same place | Yes when it appears: it comes from your own clicks. It does not always appear: on four sites where cameras overlap, in 30 of 40 draws |
 | Somebody else in view looked even more like them | Yes, as a reason to doubt that follow |
 | People whose number broke in two | A hint only. It was not compared with labels |
+
+"Can be trusted" needs about 35 people it followed by itself, all of them right. That takes long film and `--people 80`.
 
 ## Does it work? The test
 On four sites the truth is known. There the truth answered the questions, in place of a person, for ten different draws of
@@ -57,7 +59,8 @@ Things that were tried and dropped, because the labels showed them to be wrong:
   on the four sites were right. When somebody did, 22 of 33.
 
 ## MEVA, which has no labels
-Four cameras, 85 s. The questions were answered by Claude (an AI model) looking at the pictures, not by a person who was there.
+Four cameras, 85 s. The questions were answered by Claude (an AI model) looking at the pictures, not by a person who was there,
+and not blind: what the system had linked was on the screen before.
 17 of 25 people could be judged. 3 of 4 automatic follows were right, 6 of 9 questions were about the right person, and it
 noticed at best 6 of 15 reappearances. It named the one wrong follow, two road workers in the same vest and helmet, as a
 lookalike. Three of the four cameras show most people too small to recognise.
