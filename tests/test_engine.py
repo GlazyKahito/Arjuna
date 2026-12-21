@@ -1,10 +1,13 @@
 import json
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
+import cv2
 import numpy as np
 import pytest
 
@@ -245,3 +248,207 @@ def test_camera_names_in_any_script_are_read_correctly(tmp_path):
     (tmp_path / "c.json").write_text(json.dumps({"cameras": [cam]}, ensure_ascii=False), encoding="utf-8")
     with pytest.raises(RuntimeError, match="कैमरा é: cannot open"):
         Engine(tmp_path / "c.json")
+
+
+def test_cameras_share_one_detector_call(tmp_path):
+    calls = []
+
+    class Together:
+        def batch(self, frames, size=1600):
+            calls.append((len(frames), size))
+            return [[PERSON] for _ in frames]
+    e = engine(tmp_path, ["A", "B", {"id": "C", "image_size": 640}])
+    e.detector = Together()
+    e.step()
+    assert sorted(calls) == [(1, 640), (2, 1600)]
+    assert all(len(c.boxes) == 1 for c in e.cameras.values())
+
+
+def test_a_picture_that_breaks_the_shared_call_costs_only_its_own_camera(tmp_path):
+    class Fragile:
+        def batch(self, frames, size=1600):
+            if any(f.max() for f in frames):
+                raise ValueError("bad picture")
+            return [[PERSON] for _ in frames]
+
+        def __call__(self, frame, size=1600):
+            return self.batch([frame], size)[0]
+    e = engine(tmp_path, ("A", "B"))
+    e.detector = Fragile()
+    e.cameras["A"].read = lambda t: np.ones((720, 1280, 3), np.uint8)
+    run(e, 3)
+    assert not e.cameras["A"].boxes and len(e.cameras["B"].boxes) == 1
+    assert {"A", "detector"} <= set(e.faults)
+
+
+def test_a_slow_vehicle_model_does_not_hold_up_the_cameras(tmp_path):
+    go = threading.Event()
+
+    def look(kind, crops):
+        if kind == "vehicle" and crops:
+            assert go.wait(10)
+        return [LOOK[1] for _ in crops]
+    e = engine(tmp_path, see=[PERSON, CAR], look=look)
+    e.background = ThreadPoolExecutor(1)
+    run(e, 4)                                       # would hang here if it waited for the vehicle model
+    tracks = {t["kind"]: t for t in e.cameras["A"].tracks.values()}
+    assert tracks["person"]["emb"] is not None and tracks["vehicle"]["emb"] is None and tracks["vehicle"]["n"] == 4
+    go.set()
+    e.looking[0].result(5)
+    run(e, 1)
+    assert np.allclose(tracks["vehicle"]["emb"], LOOK[1])       # and the look still arrives
+
+
+def test_a_vehicle_model_that_fails_on_the_side_is_reported(tmp_path):
+    def look(kind, crops):
+        if kind == "vehicle" and crops:
+            raise FileNotFoundError("vehicle_reid.onnx")
+        return [LOOK[0] for _ in crops]
+    e = engine(tmp_path, see=[PERSON, CAR], look=look)
+    e.background = ThreadPoolExecutor(1)
+    e.step()
+    e.looking[0].exception(5)
+    run(e, 1)
+    assert "vehicle_reid.onnx" in e.faults["vehicle look model"]["error"] and len(e.cameras["A"].boxes) == 2
+
+
+def test_pictures_a_second_can_be_set(tmp_path):
+    assert engine(tmp_path).step_s == 0.2 and engine(tmp_path, fps=15).step_s == 1 / 15
+
+
+def test_every_camera_gets_its_vehicles_looked_at(tmp_path):
+    cars = [("vehicle", .9, (x, 100, x + 200, 300)) for x in (0, 250, 500, 750, 1000)]
+    e = engine(tmp_path, ("A", "B", "C"), see=cars)
+    e.background = ThreadPoolExecutor(1)
+    for _ in range(6):
+        run(e, 1)
+        if e.looking:
+            e.looking[0].result(5)
+    assert all(t["emb"] is not None for c in e.cameras.values() for t in c.tracks.values())
+    assert sum(len(c.tracks) for c in e.cameras.values()) == 15
+
+
+def test_only_people_who_could_be_mistaken_are_looked_at_every_time(tmp_path):
+    looks = []
+
+    def look(kind, crops):
+        looks.append(len(crops))
+        return [LOOK[0] for _ in crops]
+    e = engine(tmp_path, see=[PERSON], look=look, fps=5)
+    run(e, 11, dt=0.2)
+    assert sum(looks) == 4                                  # alone and standing still: every 0.5 s at most
+    looks.clear()
+    second = ("person", .9, (160, 100, 260, 400))           # someone else steps in front
+    e.detector = lambda frame, **options: [PERSON, second]
+    run(e, 5, dt=0.2)
+    assert sum(looks) == 10
+
+
+def test_nobody_is_looked_at_less_often_than_in_the_accuracy_tests(tmp_path):
+    looks = []
+    e = engine(tmp_path, see=[PERSON], look=lambda kind, crops: looks.extend(crops) or [LOOK[0] for _ in crops])
+    run(e, 6, dt=0.5)
+    assert len(looks) == 6
+
+
+def test_an_empty_scene_needs_no_looks(tmp_path):
+    e = engine(tmp_path, ("A", "B"), see=[])
+    run(e, 3)
+    assert not e.faults
+
+
+def test_camera_pictures_are_drawn_only_when_somebody_looks(tmp_path, monkeypatch):
+    e, drawn = engine(tmp_path, see=[PERSON]), []
+    assert e.cameras["A"].picture() is None                 # nothing yet
+    rectangle = cv2.rectangle
+    monkeypatch.setattr(cv2, "rectangle", lambda *a: drawn.append(1) or rectangle(*a))
+    run(e, 3)
+    assert not drawn
+    first = e.cameras["A"].picture()
+    assert first[:2] == b"\xff\xd8" and e.cameras["A"].picture() is first and len(drawn) == 1
+    e.step()
+    assert e.cameras["A"].picture() is not first and len(drawn) == 2
+
+
+class Seen:
+    """Detector whose ordinary model gives the same boxes each time, and whose traffic model gives the listed frames in turn."""
+    def __init__(self, *typed, plain=()):
+        self.typed, self.plain = iter(typed), list(plain)
+
+    def __call__(self, frame, size=None):
+        return self.plain
+
+    def vehicles(self, frames):
+        got = next(self.typed)
+        if isinstance(got, Exception):
+            raise got
+        return [got]
+
+
+def typed_engine(tmp_path, *typed, plain=()):
+    e = engine(tmp_path, look=lambda kind, crops: [LOOK[0] for _ in crops])
+    e.cameras["A"].cfg["vehicle_types"], e.detector = True, Seen(*typed, plain=plain)
+    return e
+
+
+def test_a_vehicle_keeps_the_type_most_frames_agree_on(tmp_path):
+    """The detector flickers between types; the operator sees one, on the case and on its sightings."""
+    names = ("Sedan", .5), ("Hatchback", .9), ("Sedan", .6), ("Sedan", .7), ("Hatchback", .4)
+    e = typed_engine(tmp_path, *[[("vehicle", conf, CAR[2], name)] for name, conf in names], plain=[PERSON, CAR])
+    run(e, 5)
+    kinds = {k["kind"]: i for i, k in e.cameras["A"].tracks.items()}
+    assert len(e.cameras["A"].tracks) == 2                                  # the ordinary model's car is not counted again
+    assert e.describe([("A", kinds["vehicle"])]) == {"type": "Sedan", "model": None}
+    assert e.describe([("A", kinds["person"])]) == {"type": None, "model": None}
+    assert e.mark("A", .5, .25)
+    case = e.state()["cases"][0]
+    assert case["kind"] == "vehicle" and case["type"] == case["trail"][0]["type"] == "Sedan"
+    e.vote("A", kinds["vehicle"], "model", "Maruti Swift", 0.8)             # where a make-and-model recogniser adds its opinion
+    assert e.state()["cases"][0]["model"] == "Maruti Swift"
+
+
+def test_a_camera_whose_traffic_model_fails_still_sees_people_and_vehicles(tmp_path):
+    e = typed_engine(tmp_path, *[FileNotFoundError("uvh26_yolo11s_safe.pt")] * 4, plain=[PERSON, CAR])
+    run(e, 4)
+    assert sorted(k["kind"] for k in e.cameras["A"].tracks.values()) == ["person", "vehicle"]
+    fault = e.state()["faults"][0]
+    assert fault["part"] == "vehicle types" and fault["count"] == 4 and "uvh26" in fault["error"]
+
+
+def test_far_vehicles_are_named_but_only_clear_ones_are_matched(tmp_path):
+    """40 px tall: too small to recognise again, so it gets a number and a type but is not offered as a match."""
+    far, near = ("vehicle", .9, (100, 100, 160, 140), "Bus"), ("vehicle", .9, (600, 300, 800, 400), "Truck")
+    e, offered = typed_engine(tmp_path, *[[far, near]] * 4), []
+    look = e.mesh.observe
+    e.mesh.observe = lambda cam, tid, *a: offered.append(tid) or look(cam, tid, *a)
+    run(e, 4)
+    assert [e.describe([("A", i)])["type"] for i in (1, 2)] == ["Bus", "Truck"] and set(offered) == {2}
+
+
+def test_vehicles_of_a_known_type_still_wait_for_a_human(tmp_path):
+    assert typed_engine(tmp_path).mesh.auto_kinds == ("person",)
+
+
+def test_people_are_looked_at_in_a_few_fixed_group_sizes():
+    """A new group size costs the graphics card seconds, and in a crowd the number of people changes all the time."""
+    torch = pytest.importorskip("torch")
+    from guardrails import vision
+    seen, e = set(), vision.Embedder()
+
+    class Model(torch.nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.w = torch.nn.Parameter(torch.ones(1))
+
+        def forward(self, x):
+            seen.add(len(x))
+            return x.mean((2, 3)) * self.w
+
+    e.person = Model()
+    crops = [np.full((40, 20, 3), (v, 100, 200), np.uint8) for v in range(1, 151)]
+    alone = [e("person", [c])[0] for c in crops[:3]]
+    for n in (1, 7, 9, 31, 33, 64, 65, 150):
+        looks = e("person", crops[:n])
+        assert len(looks) == n and np.allclose(looks[0], alone[0], atol=1e-5)
+    assert np.allclose(looks[:3], alone, atol=1e-5) and not np.allclose(looks[0], looks[149], atol=1e-2)
+    assert seen <= set(vision.GROUPS)

@@ -7,7 +7,8 @@ import secrets
 import threading
 import time
 import traceback
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, defaultdict, deque
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
@@ -27,6 +28,7 @@ MIN_OBS = 3            # looks needed before a track may be matched
 OFFLINE_AFTER = 10.0   # s without a frame
 FORGET = 900.0         # s, how long a track that left, or an alert nobody answered, is kept
 FADE = 0.9             # weight of a track's earlier looks at each new one: a swapped track recovers instead of staying mixed
+LOOK_AGAIN = 0.5       # s between looks at a person who stands clear of everyone else. 1 s put more people in the wrong place
 MAX_ALERTS = 200       # waiting at once. Beyond that the oldest expire, and that is logged and shown
 MIN_FPS = 1.8          # the tracker is tested at 2 frames a second and up; leaves room for uneven timing
 FAR = 50.0             # m. A camera whose picture lands further than this from the camera is set up wrong
@@ -42,6 +44,18 @@ def with_secrets(source):
     return re.sub(r"\$\{(\w+)\}", fill, source) if isinstance(source, str) else source
 
 
+def _overlap(a, b):
+    """Shared area over total area, for every box of a with every box of b."""
+    a, b = a[:, None], b[None]
+    w = np.clip(np.minimum(a[..., 2:], b[..., 2:]) - np.maximum(a[..., :2], b[..., :2]), 0, None).prod(-1)
+    return w / ((a[..., 2:] - a[..., :2]).prod(-1) + (b[..., 2:] - b[..., :2]).prod(-1) - w)
+
+
+def big_enough(box, px=64):
+    """Smaller than 64 px tall cannot be recognised again. Typed vehicles are still counted and named down to 32."""
+    return box[3] - box[1] >= px and box[2] - box[0] >= px * 3 // 8
+
+
 class Camera:
     def __init__(self, cfg, root, origin):
         self.id, self.cfg, self.src = cfg["id"], cfg, with_secrets(cfg["source"])
@@ -53,7 +67,7 @@ class Camera:
             raise RuntimeError(f"{self.id}: cannot open {cfg['source']}")     # never the filled-in address
         self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 25
         self.ground, self.tracker, self.rules = Ground(cfg, origin), Tracker(CALIBRATION), Rules(cfg.get("rules"))
-        self.tracks, self.boxes, self.jpeg = {}, {}, None
+        self.tracks, self.boxes, self.view = {}, {}, None      # view: [frame, {track: (box, case, type)}, jpeg once drawn]
         self.latest, self.pos, self.done, self.last_ok = None, 0, False, time.time()
         self.times, self.failed = deque(maxlen=50), -math.inf       # when frames were processed; when work on one last failed
         self.warning = self._misplaced(origin)
@@ -69,6 +83,25 @@ class Camera:
         away = math.dist(self.ground._map(w / 2, h - 1), to_metres((self.cfg["lat"], self.cfg["lon"]), origin))
         return None if away <= FAR else (f"map position is probably wrong: the ground in front of this camera comes out {away:.0f} m "
                                          "from it. See homography in specs/system.md")
+
+    def picture(self):
+        """Latest picture with boxes, as a jpeg. Drawn when somebody looks at it, because that is a good part of the work."""
+        view = self.view
+        if view is None or view[2]:
+            return view and view[2]
+        frame, boxes, _ = view
+        h, w = frame.shape[:2]
+        r = 960 / w
+        small = cv2.resize(frame, (960, int(h * r)))
+        for (x1, y1, x2, y2), case, name in boxes.values():
+            x1, y1, x2, y2 = (int(v * r) for v in (x1, y1, x2, y2))
+            colour = (0, 0, 255) if case else (0, 200, 0)
+            cv2.rectangle(small, (x1, y1), (x2, y2), colour, 4 if case else 2)
+            text = " ".join(filter(None, [case and f"CASE {case}", name]))
+            if text:
+                cv2.putText(small, text, (x1, max(y1 - 4, 12)), cv2.FONT_HERSHEY_SIMPLEX, 0.6 if case else 0.5, colour, 2 if case else 1)
+        view[2] = cv2.imencode(".jpg", small)[1].tobytes()
+        return view[2]
 
     def rate(self, t):
         """Frames a second reaching the tracker over the last 10 s, or None before that is known."""
@@ -105,7 +138,7 @@ class Camera:
 
 
 class Engine:
-    def __init__(self, config_path, step_s=0.2, realtime=True):
+    def __init__(self, config_path, step_s=None, realtime=True):
         path = Path(config_path).resolve()
         cfg = json.loads(path.read_text(encoding="utf-8"))
         origin = cfg["cameras"][0]["lat"], cfg["cameras"][0]["lon"]
@@ -119,12 +152,15 @@ class Engine:
         self.incidents = Incidents() if cfg.get("incidents") else None      # experimental, see specs/detection.md
         self.embed = Embedder()
         self.crops, self.crop_t = OrderedDict(), {}     # (cam, track) -> jpeg, newest 5000; -> when last seen
+        self.votes = OrderedDict()      # track (see _key) -> {"type": {name: weight}, "model": {...}}, newest 20000
         self.alerts, self.next_alert, self.expired = [], 1, 0        # waiting for the operator; how many nobody answered
         self.audit, self.session = path.parent / "audit.log", secrets.token_hex(6)
         self.map_tiles = cfg.get("map_tiles")           # none unless asked for: tiles tell their server where the cameras are
         keep = cfg.get("retention", {})
         self.crop_s, self.audit_days = 60 * keep.get("crops_minutes", 60), keep.get("audit_days")
-        self.step_s, self.realtime, self.t = step_s, realtime, 0.0
+        self.step_s, self.realtime, self.t = step_s or 1 / cfg.get("fps", 5), realtime, 0.0
+        self.readers = ThreadPoolExecutor(min(len(self.cameras), 8))
+        self.background, self.looking = None, None      # run() looks at vehicles on the side: (job, [(cam, track)])
         self.lock, self.took, self.tidied = threading.Lock(), None, -math.inf
         self.faults, self.fault_lock = {}, threading.Lock()          # part that failed -> what and how often, until acknowledged
 
@@ -166,16 +202,18 @@ class Engine:
         with self.lock:
             for tr in self.transit.values():
                 tr.set_offline(offline)
-        seen = []
-        for cam in self.cameras.values():
+        self._collect_looks()
+        frames = []
+        for cam, job in [(c, self.readers.submit(c.read, self.t)) for c in self.cameras.values()]:
             try:        # one camera failing must not stop the others
-                frame = cam.read(self.t)
+                frame = job.result()
                 if frame is not None:
-                    seen.append((cam, frame, self._detect(cam, frame)))
+                    frames.append((cam, frame))
                 elif cam.offline:
                     cam.boxes = {}
             except Exception as e:
                 self._fault(cam.id, e, cam)
+        seen = self._look(self._find(frames))
         shared = {cam.id: found for cam, _, found in seen if cam.ground.H is not None}
         if shared:
             try:
@@ -191,6 +229,7 @@ class Engine:
                 cam.times.append(self.t)
             except Exception as e:
                 self._fault(cam.id, e, cam)
+        self._look_on_the_side(seen)
         with self.lock:
             if self.incidents:
                 try:
@@ -254,40 +293,138 @@ class Engine:
         self.alerts.append({"id": number, "cam": cam.id, "track": tid, "t": round(self.t, 1), "rule": rule,
                             "reason": reason, "kind": tr["kind"], "status": "pending", "seen": tr})
 
-    def _detect(self, cam, frame):
+    def _find(self, frames):
+        """[(cam, frame, what is in it)]. Cameras go through the detector together, which is much faster. If that
+        fails, one by one, so that a camera with a bad picture does not take the others with it."""
+        found, groups = {}, defaultdict(list)
+        for cam, frame in frames:
+            groups[cam.cfg.get("image_size")].append((cam, frame))
+        for size, group in groups.items():
+            option = {} if size is None else {"size": size}
+            if hasattr(self.detector, "batch"):
+                try:
+                    found.update((cam.id, raw) for (cam, _), raw in zip(group, self.detector.batch([f for _, f in group], **option)))
+                    continue
+                except Exception as e:
+                    self._fault("detector", e)
+            for cam, frame in group:
+                try:
+                    found[cam.id] = self.detector(frame, **option)
+                except Exception as e:
+                    self._fault(cam.id, e, cam)
+        typed = [(cam, frame) for cam, frame in frames if cam.id in found and cam.cfg.get("vehicle_types")]
+        if typed:
+            try:        # vehicles from the traffic model instead, with their type; people stay with the ordinary detector
+                for (cam, _), cars in zip(typed, self.detector.vehicles([f for _, f in typed])):
+                    found[cam.id] = cars + [d for d in found[cam.id] if d[0] == "person"]
+            except Exception as e:      # untyped vehicles are better than none
+                self._fault("vehicle types", e)
+        out = []
+        for cam, frame in frames:
+            if cam.id in found:
+                try:
+                    out.append((cam, frame, self._place(cam, frame, found[cam.id])))
+                except Exception as e:
+                    self._fault(cam.id, e, cam)
+        return out
+
+    def _look(self, seen):
+        """Work out what people look like, all cameras together. This is the slowest part in a crowd."""
+        people = [d for cam, _, found in seen for d in self._unsure(cam, found)]
+        try:
+            for d, e in zip(people, self.embed("person", [d["crop"] for d in people])):
+                d["emb"] = e
+        except Exception as e:          # they can still be followed by where they are
+            self._fault("person look model", e)
+        return seen
+
+    def _unsure(self, cam, found):
+        """People whose look is needed to know who they are. Not those who stand clear of everyone else, where one person
+        stood in the last picture: position settles that. They are looked at again every LOOK_AGAIN seconds."""
+        people = [d for d in found if d["kind"] == "person"]
+        before = [(tid, b["box"]) for tid, b in cam.boxes.items() if tid in cam.tracks and cam.tracks[tid]["kind"] == "person"]
+        if not people or not before or not cam.times or self.t - cam.times[-1] > LOOK_AGAIN:
+            return people
+        now, then = np.array([d["box"] for d in people], float), np.array([b for _, b in before], float)
+        apart, same, unsure = _overlap(now, now) - np.eye(len(now)), _overlap(now, then), []
+        for i, d in enumerate(people):
+            j = same[i].argmax()
+            tr = cam.tracks[before[j][0]]
+            clear = same[i, j] > 0.5 and np.sum(same[i] > 0.1) == 1 and np.sum(same[:, j] > 0.1) == 1 and apart[i].max() < 0.1
+            if clear and self.t - tr.get("looked", -math.inf) < LOOK_AGAIN - 1e-6:
+                continue
+            unsure.append(d)
+        return unsure
+
+    def _look_on_the_side(self, seen):
+        """Start on the next few vehicles, from any camera: those with the fewest looks first. After three looks, one
+        every 2 s is enough."""
+        if self.background is None or self.looking is not None:
+            return
+        waiting = []
+        for cam, _, found in seen:
+            for d in found:
+                tr = cam.tracks.get(d.get("id"))
+                if tr and d["kind"] == "vehicle" and big_enough(d["box"]) and (tr.get("looks", 0) < 3 or self.t - tr["looked"] >= 2):
+                    waiting.append((tr.get("looks", 0), tr.get("looked", 0), len(waiting), cam, d, tr))
+        waiting = sorted(waiting, key=lambda w: w[:3])[:4]
+        for looks, _, _, _, _, tr in waiting:
+            tr["looks"], tr["looked"] = looks + 1, self.t
+        if waiting:
+            job = self.background.submit(self.embed, "vehicle", [w[4]["crop"].copy() for w in waiting])
+            self.looking = job, [(w[3].id, w[4]["id"]) for w in waiting]
+
+    def _collect_looks(self):
+        """Vehicle looks that were worked out on the side since the last step."""
+        if self.looking is None or not self.looking[0].done():
+            return
+        (job, keys), self.looking = self.looking, None
+        try:
+            looks = job.result()
+        except Exception as e:
+            return self._fault("vehicle look model", e)
+        with self.lock:
+            for (cam, tid), e in zip(keys, looks):
+                tr = self.cameras[cam].tracks.get(tid)
+                if tr:
+                    tr["sum"] = FADE * tr["sum"] + e
+
+    def _place(self, cam, frame, raw):
         h, w = frame.shape[:2]
         found = []
-        for kind, conf, (x1, y1, x2, y2) in self.detector(frame, **({"size": cam.cfg["image_size"]} if "image_size" in cam.cfg else {})):
+        for kind, conf, (x1, y1, x2, y2), *name in raw:
             box = x1, y1, x2, y2 = max(x1, 0), max(y1, 0), min(x2, w), min(y2, h)
-            if y2 - y1 >= 64 and x2 - x1 >= 24:      # smaller than this cannot be identified
+            if big_enough(box, 32 if name else 64):
                 found.append({"kind": kind, "conf": conf, "box": box, "crop": frame[y1:y2, x1:x2], "emb": None,
-                              "ground": None})
+                              "ground": None, "type": name[0] if name else None})
         people = [d for d in found if d["kind"] == "person"]
         if cam.ground.H is not None:
             cam.ground.learn([d["box"] for d in people if d["conf"] > 0.6], h)
             for d in found:
                 d["ground"] = cam.ground.locate(d["box"], h, d["kind"] == "person")
-        for d, e in zip(people, self.embed("person", [d["crop"] for d in people])):
-            d["emb"] = e
         return found
 
     def _process(self, cam, frame, found):
         h, w = frame.shape[:2]
         # the vehicle model is heavy: a few looks per track are enough
-        cars = [d for d in found if d["kind"] == "vehicle" and cam.tracks.get(d["id"], {"n": 0})["n"] % 10 < 3]
+        seen = lambda d: cam.tracks.get(d["id"], {"n": 0})["n"]
+        cars = [d for d in found if d["kind"] == "vehicle" and seen(d) % 10 < 3 and big_enough(d["box"])]
         try:
-            for d, e in zip(cars, self.embed("vehicle", [d["crop"] for d in cars])):
-                d["emb"] = e
+            if self.background is None:
+                for d, e in zip(cars, self.embed("vehicle", [d["crop"] for d in cars])):
+                    d["emb"] = e
         except Exception as e:      # vehicles then go without a look, and are not matched between cameras; people are unaffected
             self._fault("vehicle look model", e)
         owners, boxes = {}, {}
         with self.lock:
             for d in found:
                 tid, kind, box, crop = d["id"], d["kind"], d["box"], d["crop"]
-                tr = cam.tracks.setdefault(tid, {"sum": 0, "n": 0, "first": self.t, "area": 0, "kind": kind, "path": {}})
-                tr["n"], tr["last"] = tr["n"] + 1, self.t
+                tr = cam.tracks.setdefault(tid, {"sum": 0, "n": 0, "first": self.t, "area": 0, "kind": kind, "path": {}, "clear": 0})
+                tr["n"], tr["last"], tr["clear"] = tr["n"] + 1, self.t, tr["clear"] + big_enough(box)
                 if d["emb"] is not None:
-                    tr["sum"] = FADE * tr["sum"] + d["emb"]
+                    skipped = tr["n"] - tr.get("look_n", tr["n"] - 1) if kind == "person" else 1    # one look stands for these too
+                    tr["sum"] = FADE ** skipped * tr["sum"] + (1 - FADE ** skipped) / (1 - FADE) * d["emb"]
+                    tr["looked"], tr["look_n"] = self.t, tr["n"]
                 if d["ground"]:
                     tr["path"][round(self.t, 2)] = self.site.where(tid)     # all cameras' evidence combined
                     if len(tr["path"]) > 100:
@@ -302,8 +439,10 @@ class Engine:
                         old = next(k for k in self.crops if k not in self.mesh.claimed)
                         del self.crops[old]
                 boxes[tid] = {"box": box, "size": (w, h)}
-                if tr["n"] >= MIN_OBS:
+                if tr["clear"] >= MIN_OBS or kind == "vehicle" and (cam.id, tid) in self.mesh.claimed:
                     owners[tid] = self.mesh.observe(cam.id, tid, tr["kind"], tr["first"], self.t, tr["emb"], tr["path"])
+                if d.get("type"):
+                    self.vote(cam.id, tid, "type", d["type"], d["conf"])
                 x1, y1, x2, y2 = box
                 for rule in cam.rules.check(self.t, tid, kind, ((x1 + x2) / 2 / w, y2 / h)):
                     self._alert(cam, tid, rule)
@@ -311,15 +450,32 @@ class Engine:
                 del cam.tracks[tid]
                 cam.rules.forget(tid)
             cam.boxes = boxes
-        view = frame.copy()
-        for tid, d in boxes.items():
-            x1, y1, x2, y2 = d["box"]
-            case = owners.get(tid)
-            colour = (0, 0, 255) if case else (0, 200, 0)
-            cv2.rectangle(view, (x1, y1), (x2, y2), colour, 7 if case else 3)     # drawn at full size, shown at half or less
-            if case:
-                cv2.putText(view, f"CASE {case}", (x1, max(y1 - 8, 24)), cv2.FONT_HERSHEY_SIMPLEX, 1.0, colour, 3)
-        cam.jpeg = cv2.imencode(".jpg", cv2.resize(view, (960, int(960 * h / w))))[1].tobytes()
+            names = {tid: self.describe([(cam.id, tid)]) for tid in boxes}
+        cam.view = [frame, {tid: (d["box"], owners.get(tid), names[tid]["model"] or names[tid]["type"]) for tid, d in boxes.items()}, None]
+
+    def _key(self, cam_id, tid):
+        """Calibrated cameras share track numbers, so they vote together."""
+        return None if self.cameras[cam_id].ground.H is not None else cam_id, tid
+
+    def vote(self, cam_id, tid, field, name, weight):
+        """One frame's opinion of what a track is: field "type" (from the detector) or "model" (make and model, for a
+        recogniser to add). Single frames flicker, so the total decides. Hold engine.lock. Never used for matching."""
+        key = self._key(cam_id, tid)
+        v = self.votes.setdefault(key, {}).setdefault(field, {})
+        v[name] = v.get(name, 0) + weight
+        self.votes.move_to_end(key)
+        if len(self.votes) > 20000:
+            self.votes.popitem(last=False)
+
+    def describe(self, sightings):
+        """Winning type and model over one vehicle's [(cam, track)] sightings; None where nothing voted."""
+        out = {}
+        for field in ("type", "model"):
+            total = Counter()
+            for key in {self._key(*s) for s in sightings}:
+                total.update(self.votes.get(key, {}).get(field, {}))
+            out[field] = max(total, key=total.get) if total else None
+        return out
 
     def _open(self, cam_id, tid, reason, tr=None):
         tr = tr or self.cameras[cam_id].tracks[tid]
@@ -369,7 +525,8 @@ class Engine:
 
     def state(self):
         def hop(cam, track, c):
-            return {"cam": cam, "track": track, "first": round(c["first"], 1), "last": round(c["last"], 1), "p": round(c["p"], 2)}
+            return {"cam": cam, "track": track, "first": round(c["first"], 1), "last": round(c["last"], 1), "p": round(c["p"], 2),
+                    **self.describe([(cam, track)])}
         def camera(c):
             fps = c.rate(self.t)
             return {"id": c.id, "lat": c.cfg["lat"], "lon": c.cfg["lon"], "offline": c.offline, "warning": c.warning,
@@ -383,10 +540,11 @@ class Engine:
                 "session": self.session, "map_tiles": self.map_tiles, "step_ms": self.took,
                 "cameras": [camera(c) for c in self.cameras.values()],
                 "links": [[a, b, round(d)] for a, n in self.graph.items() for b, d in n.items() if a < b],
-                "alerts": [{k: v for k, v in a.items() if k != "seen"} for a in self.alerts],
+                "alerts": [{**{k: v for k, v in a.items() if k != "seen"}, **self.describe([(a["cam"], a["track"])])} for a in self.alerts],
                 "alerts_expired": self.expired,
                 "faults": faults,
                 "cases": [{"id": c.id, "kind": c.kind, "reason": c.reason, "status": c.status,
+                           **self.describe([(h["cam"], h["track"]) for h in c.trail]),
                            "where": self._latlon(c.where()),
                            "watch": {b: [round(x) for x in win] for b, win in self.mesh.watching(c).items()},
                            "trail": [hop(h["cam"], h["track"], h) for h in c.trail],
@@ -406,7 +564,7 @@ class Engine:
     def run(self):
         start, live = time.time(), any(c.live for c in self.cameras.values())
         self.log(action="start", cameras=list(self.cameras), auto=self.mesh.auto)
-        purged = -math.inf
+        purged, self.background = -math.inf, ThreadPoolExecutor(1)
         while live or not all(c.done for c in self.cameras.values()):
             began = time.time()
             if live:
