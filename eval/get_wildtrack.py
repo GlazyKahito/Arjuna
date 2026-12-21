@@ -1,5 +1,5 @@
 """Fetch 30 s from 4 WILDTRACK cameras (about 600 MB of a 6.8 GB archive) and build videos + labels.
-usage: get_wildtrack.py [heldout]   heldout = the next 30 s, never used for tuning"""
+usage: get_wildtrack.py [heldout]   heldout = the next 30 s. Has influenced a design choice, so no longer unseen"""
 import json, struct, subprocess, sys, time, zlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
