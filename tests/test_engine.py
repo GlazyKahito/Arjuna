@@ -407,6 +407,20 @@ def test_a_vehicle_keeps_the_type_most_frames_agree_on(tmp_path):
     assert e.state()["cases"][0]["model"] == "Maruti Swift"
 
 
+def test_a_car_is_named_only_when_its_views_agree_and_never_a_bus(tmp_path):
+    """Brand and model are a hint: judged on all views together, taken back when they disagree, and asked only about cars."""
+    from guardrails.carmodel import CarLook, CarVote
+    views, asked = iter([[.95, .05], [.95, .05], [.02, .98], [.02, .98]]), []
+    e = typed_engine(tmp_path, *[[("vehicle", .9, CAR[2], "Hatchback"), ("vehicle", .9, (900, 100, 1200, 300), "Bus")]] * 4)
+    e.car_models = SimpleNamespace(vote=lambda: CarVote(["Maruti Suzuki|Swift", "Hyundai|i10"], [(.9, .9)] * 3),
+                                   look=lambda crops: asked.append(len(crops)) or [CarLook(np.array(next(views)), 300) for _ in crops])
+    names = lambda: [e.describe([("A", i)])["model"] for i in sorted(e.cameras["A"].tracks)]
+    run(e, 2)
+    assert names() == ["Maruti Suzuki Swift?", None] and asked == [1, 1]
+    run(e, 1)
+    assert names() == [None, None]
+
+
 def test_a_camera_whose_traffic_model_fails_still_sees_people_and_vehicles(tmp_path):
     e = typed_engine(tmp_path, *[FileNotFoundError("uvh26_yolo11s_safe.pt")] * 4, plain=[PERSON, CAR])
     run(e, 4)
