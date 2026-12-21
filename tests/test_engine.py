@@ -569,3 +569,37 @@ def test_the_frame_rate_is_known_at_30_pictures_a_second(tmp_path):
     e = engine(tmp_path, fps=30)
     run(e, 100, dt=1 / 30)
     assert round(e.cameras["A"].rate(e.t)) == 30
+
+
+def counted(cam):
+    """Give a camera a recording whose pictures say how far into it they are, in frames at 25 a second."""
+    at = iter(range(10 ** 6))
+    cam.cap = SimpleNamespace(grab=lambda: next(at) >= 0, read=lambda: (True, next(at)))
+    return lambda t: type(cam).read(cam, t)
+
+
+def test_a_late_recording_is_read_further_on(tmp_path):
+    e = engine(tmp_path, ({"id": "A"}, {"id": "B", "delay_s": 1.2}, {"id": "C", "delay_s": -0.4}))
+    a, b, c = (counted(cam) for cam in e.cameras.values())
+    got = [(a(t), b(t), c(t)) for t in (0, .2, .4, .6)]
+    assert got == [(0, 30, None), (5, 35, None), (10, 40, 0), (15, 45, 5)]         # each row shows one moment
+
+
+def test_live_cameras_wait_for_the_slowest(tmp_path):
+    e = engine(tmp_path, ("A", "B"))
+    text = json.loads((tmp_path / "cameras.json").read_text())
+    text["cameras"][1]["delay_s"] = .6
+    for c, n in zip(text["cameras"], "01"):
+        c["source"] = f"none://{n}"
+    (tmp_path / "cameras.json").write_text(json.dumps(text))
+    e = Engine(tmp_path / "cameras.json")
+    a, b = e.cameras.values()
+    got = []
+    for step in range(6):
+        a.latest, b.latest = step, step - 3         # B shows everything three steps later
+        got.append((a.read(step * .2), b.read(step * .2)))
+    assert got[3:] == [(0, 0), (1, 1), (2, 2)] and got[0][0] is None
+    text["cameras"][1]["delay_s"] = 9
+    (tmp_path / "cameras.json").write_text(json.dumps(text))
+    with pytest.raises(RuntimeError, match="at most 5"):
+        Engine(tmp_path / "cameras.json")

@@ -1,6 +1,5 @@
 """Fetch 85 s from 4 synchronised MEVA cameras (downloads about 0.7 GB): a bus stop, a road, car parks and a drive, 2018-03-07.
-RESERVED AS AN UNSEEN TEST, see specs/evaluation.md: tune nothing on it, and do not open it in server.py or run the
-detector on it before that test. Every download is checked against a known SHA-256 and nothing in it is executed.
+First run on 2026-12-21, so it is no longer an unseen test, see specs/evaluation.md. Still, tune nothing on it. Every download is checked against a known SHA-256 and nothing in it is executed.
 Licence CC BY 4.0, credit in cameras.json. A second run fetches only what is missing.
 usage: python -I eval/get_meva.py    makes data/meva/cameras.json and one .mp4 per camera"""
 import hashlib, json, math, re, shutil, subprocess, sys

@@ -31,6 +31,7 @@ JSON file, see `demo/cameras.json`.
 | `cameras[].id`, `lat`, `lon`, `source` | Required. Source is a file next to the config, a stream URL or a device number. `${NAME}` in it is read from the environment |
 | `cameras[].ground_points` | Optional, and the best way to calibrate: at least 4 of `[pixel x, pixel y, lat, lon]` on the ground |
 | `cameras[].homography` | Optional instead: 3x3, image pixels to ground metres, in the frame described below |
+| `cameras[].delay_s` | Optional, default 0: how many seconds later than the others this camera shows the same moment. See [below](#cameras-that-are-not-in-step) |
 | `cameras[].image_size` | Optional, default 1600: long side given to the detector. Smaller is faster and misses more people: in a dense crowd 960 found 50.6% of them, 1280 found 57.5%. See "Speed" in [evaluation.md](evaluation.md) |
 | `cameras[].vehicle_types` | `true` names vehicles by Indian type (three-wheeler, two-wheeler, hatchback, tempo-traveller...) with a second model, default off. See [tracking.md](tracking.md) |
 | `cameras[].rules` | Optional alert rules, see [detection.md](detection.md) |
@@ -55,6 +56,19 @@ turn points into a homography yourself, convert each lat/lon with `to_metres` in
 dashboard; smaller mistakes are not noticed. The demo's homographies are in WILDTRACK's own frame, so its map is only a sketch.
 
 Ground calibration is what makes crowds work. Calibrate every camera that can be.
+
+### Cameras that are not in step
+The shared ground tracker takes the pictures of one step to show one moment. A camera that is 1 s behind puts someone who walks
+about 1.4 m from where the others see them. On the one clip we tried, up to 1 s made no measurable difference and 2 s led to more
+wrong places: [evaluation.md](evaluation.md#cameras-that-are-not-in-step). So correct 2 s or more, and less where people or
+vehicles move fast.
+
+To measure it, find something quick that two cameras both see (a door closing, a foot landing, a phone showing a stopwatch) and
+note when each shows it. Give the later camera the difference as `delay_s`. A camera that is early gets a negative number.
+- Recordings: the camera's video is read that much further on.
+- Live streams: the quicker cameras wait for the slowest, up to 5 s apart. The whole system then runs that much behind, and every
+  waiting picture takes memory (about 6 MB at 1920 x 1080).
+- The delay is taken as fixed. A camera whose clock drifts, or a stream whose delay changes, has to be measured again.
 
 ### Car brand and model
 `car_models` needs `weights/carmodel.npz`, which `get_weights.sh` does not download. Without it, or without a graphics card, the
@@ -92,8 +106,8 @@ addressed to `127.0.0.1` or `localhost`, and POSTs from another website's page a
 ## When something fails
 A failing camera or model does not stop the others. If the vehicle look model fails, vehicles are still tracked but not
 matched between cameras. The dashboard names the part, the error and how often it happened, until the operator presses
-"Seen it", and marks a camera as failing. It also shows each camera's frame rate, and says so below 2 a second, the slowest
-the tracker is tested at.
+"Seen it", and marks a camera as failing. It also shows each camera's frame rate, and says so below 1.8 a second. The
+tracker is tested at 2 and up. For a recording the rate is counted in the video's own time.
 
 An alert nobody answers expires after 15 minutes, when its track is forgotten too. At most 200 wait at once. The dashboard
 says how many expired, and the audit log has each one.

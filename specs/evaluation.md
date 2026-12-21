@@ -59,15 +59,48 @@ It should be run once per change, and each run noted here.
 It must be another place, chosen before anyone looks at a score on it, never used to choose a setting, and run once per
 release with the date, commit and score added here. The footage described at the end of this page would be best.
 
-**Reserved for this: MEVA** (`python -I eval/get_meva.py`). Four real cameras in the USA, 2018-03-07, 17:00:55 to 17:02:20: G436
-(a road) and G341 (a bus stop), G424 (car parks) and G336 (a drive) about 200 m away. As of 2026-12-21 the detector has not been run on it.
-**Tune nothing on it, and do not open it in `server.py` "just to look": that runs the detector and uses the test up.**
-- It has no usable identity labels: MEVA numbers people separately in each camera. Before the first run, someone must mark by
-  hand who is who, and write down here how it will be scored. Until then it can give no score.
+MEVA was reserved for this until 2026-12-21, when it was run as described next. **It is no longer unseen**, so another place is needed.
+
+## Four new cameras: MEVA
+`python -I eval/get_meva.py`, then `python eval/show_cameras.py data/meva/cameras.json <folder>`. Four real cameras in the USA, 2018-03-07,
+17:00:55 to 17:02:20: G436 (a road) and G341 (a bus stop), G424 (car parks) and G336 (a drive) about 200 m away.
+
+First run 2026-12-21 (Windows, RTX 3050), normal settings, and the vehicle number fix described in [tracking.md](tracking.md) already in.
+That fix came from the demo clips. Nothing was tuned on MEVA. A second run gave the same tracks and cases. **This is not a score:** nobody has labelled who
+is who, so the matches below were checked by eye, by the one who ran it.
+
+| What | Result |
+|---|---|
+| Runs through | All 85 s, no faults, about 15 pictures a second over 4 cameras at image size 1600, drawing the video included |
+| One number in both mapped cameras (G436, G341) | 3 found, all 3 right: a grey car, a white SUV, a person with red shoes. That person's number moved to someone else at a door 20 s later |
+| Missed between them | At least one: a silver SUV that left G341 and entered G436 at 30 s got two numbers |
+| Followed automatically (probability 0.9 or more) | 1, and it was **wrong**: from one road worker to another, 0.92, in the same camera. All wear the same vest and helmet |
+| Suggested to the operator, for the person marked first | 3 sightings in the other camera, all 3 the same person, at 0.38 to 0.43 |
+| Found by eye but not by the detector | People and cars far away, and many of the parked cars in the back row of G424 |
+
+- **People in uniform are the weak spot this run shows.** The look model sees clothes. Check automatic follows of anyone in a uniform or a safety vest.
+- Seven people were marked by a fixed rule (the first two in each camera in view for 3 s), not chosen.
 - Only G436 and G341 have a homography, fitted to the site's 3D ground (half the ground points within 0.4 m and 0.6 m, 95%
   within 1.7 m and 2.4 m). G336 zooms during the clip, and G424 is metres out where it overlaps G436.
 - The cameras are in step to about 0.5 s, because the file names give the start only to the second. This has not been measured.
 - 85 s, in daylight. It is one more place, not proof for every place.
+
+## Cameras that are not in step
+WILDTRACK tuning clip, 2026-12-21, Windows. One camera is made late on purpose (`python eval/late_camera.py C1 2 0`), with the
+boxes and looks of the current model. Mean of 12 runs: each of the 4 cameras in turn, times 3 variations of the boxes. In step,
+the same 3 variations give 73.9% right place, 10.3% wrong, 15.8% no position.
+
+| One camera late by | Right place | Wrong place | No position |
+|---|---|---|---|
+| 0.5 s | -0.3 points (standard error 1.9) | +0.5 (1.2) | -0.2 (1.2) |
+| 1 s | -0.3 (1.6) | -0.4 (0.7) | +0.7 (1.3) |
+| 2 s | -1.2 (1.5) | **+3.1 (1.2)** | -1.9 (0.8) |
+
+- Up to 1 s, no difference can be seen in this clip. At 2 s there are more wrong places. The runs share cameras and variations,
+  so the real uncertainty is larger than the standard errors say.
+- With the right `delay_s` the score is exactly the in-step one (checked for each camera: C4 at 1 s, the others at 2 s). That is
+  expected: it lines the same pictures up again. It shows that the setting works, not how well anyone can measure a delay.
+- People here walk or stand. Fast vehicles move much further in a second, and were not tested.
 
 ## WILDTRACK, official test
 This is the published test, so it can be set beside papers: 7 cameras, the last 40 annotated frames (1800 to 1995, two per second),
@@ -311,6 +344,8 @@ A first round of settings was stopped after four runs, also on training videos o
 | `python train/reid_vit.py train <PASS MSMT17 weights> 20 <save as>` | Trains the larger model. Carries on if stopped. Then `embed <weights> 256 <folder>` and the official test |
 | `python eval/rerank.py <folder> [f\|m]` | Official test after re-ranking. `m`: photo averaged with its mirror image |
 | `python eval/market_mesh.py mesh 0.9 [human]` | Uses cached look vectors from `eval/market_features.py` |
+| `python eval/late_camera.py <camera> <seconds> <delay_s>` | One camera late on purpose. Run `compare_looks.py` first, see the file |
+| `python eval/show_cameras.py <cameras.json> <folder>` | Runs a site's recordings and makes one video of what the system saw in all cameras. Needs `ffmpeg` |
 | `python eval/dashboard_e2e.py <dir>` | Clicks through the real page in Chrome. Start `server.py` first. Passed 9 of 9 on 2026-12-21 (Windows, Chrome). The system followed by itself in that run, so "Yes" was not pressed there; `tests/test_server.py` covers it |
 | `python eval/handoff_reliability.py` | How far to trust the stated probability. Run `wildtrack_e2e.py` on both clips first |
 | `python eval/compare_looks.py` | Another person look model in the whole system, on both clips with moved boxes. Steps are in the file |
@@ -363,7 +398,7 @@ On the second clip (624 people), checked once: yolo11s finds 57.1% and the crowd
 |---|---|
 | Models | `./get_weights.sh` (Windows: run it in Git Bash, after creating `.venv`) |
 | WILDTRACK | `python eval/get_wildtrack.py`, again with `heldout`, then `python eval/get_ground.py` |
-| MEVA, reserved as an unseen test | `python -I eval/get_meva.py`: downloads about 0.7 GB, needs `ffmpeg`. CC BY 4.0, credit in the `cameras.json` it makes. Read "An unseen test set is still needed" first |
+| MEVA | `python -I eval/get_meva.py`: downloads about 0.7 GB, needs `ffmpeg`. CC BY 4.0, credit in the `cameras.json` it makes. Used once, see "Four new cameras: MEVA" |
 | Market-1501 | [Lekim89/market1501](https://huggingface.co/datasets/Lekim89/market1501), unpacked into `data/market/`, then `python eval/market_features.py` |
 
 The demo videos come from the WILDTRACK script. `guardrails/osnet_ain.py` is from

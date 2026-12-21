@@ -32,6 +32,7 @@ FADE = 0.9             # weight of a track's earlier looks at each new one: a sw
 LOOK_AGAIN = 0.5       # s between looks at a person who stands clear of everyone else. 1 s put more people in the wrong place
 MAX_ALERTS = 200       # waiting at once. Beyond that the oldest expire, and that is logged and shown
 MIN_FPS = 1.8          # the tracker is tested at 2 frames a second and up; leaves room for uneven timing
+LATE = 5.0             # s, most that live cameras may be apart: pictures of the quick ones wait in memory for the slowest
 FAR = 50.0             # m. A camera whose picture lands further than this from the camera is set up wrong
 
 
@@ -67,6 +68,7 @@ class Camera:
         if not self.live and not self.cap.isOpened():
             raise RuntimeError(f"{self.id}: cannot open {cfg['source']}")     # never the filled-in address
         self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 25
+        self.delay, self.hold, self.waiting = float(cfg.get("delay_s", 0)), 0.0, deque()     # hold: s a live picture waits, see Engine
         self.ground, self.tracker, self.rules = Ground(cfg, origin), Tracker(CALIBRATION), Rules(cfg.get("rules"))
         self.tracks, self.boxes, self.view = {}, {}, None      # view: [frame, {track: (box, case, type)}, jpeg once drawn]
         self.latest, self.pos, self.done, self.last_ok = None, 0, False, time.time()
@@ -127,8 +129,14 @@ class Camera:
     def read(self, t):
         if self.live:
             frame, self.latest = self.latest, None
+            if frame is not None:
+                self.waiting.append((t, frame))
+            frame = None
+            while self.waiting and self.waiting[0][0] <= t - self.hold + 1e-6:
+                frame = self.waiting.popleft()[1]
             return frame
-        if self.done or self.pos > t * self.fps + 1e-6:   # next frame is not due yet
+        t += self.delay                     # a late recording shows this moment further on
+        if t < 0 or self.done or self.pos > t * self.fps + 1e-6:   # next frame is not due yet
             return None
         while self.pos < round(t * self.fps) and self.cap.grab():
             self.pos += 1
@@ -144,6 +152,11 @@ class Engine:
         cfg = json.loads(path.read_text(encoding="utf-8"))
         origin = cfg["cameras"][0]["lat"], cfg["cameras"][0]["lon"]
         self.cameras = {c["id"]: Camera(c, path.parent, origin) for c in cfg["cameras"]}
+        live = [c for c in self.cameras.values() if c.live]
+        for c in live:          # everyone waits for the slowest camera, so that one step shows one moment
+            c.hold = max(o.delay for o in live) - c.delay
+            if c.hold > LATE:
+                raise RuntimeError(f"{c.id}: delay_s is {c.hold:g} s apart from another camera, at most {LATE:g} can be bridged")
         self.detector = Detector()
         self.graph = build_graph(cfg["cameras"], cfg.get("neighbours", 3), cfg.get("max_link_m", 800), cfg.get("links", []))
         self.transit = {k: Transit(self.graph, self.graph, k) for k in CALIBRATION}
