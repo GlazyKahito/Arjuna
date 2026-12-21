@@ -1,0 +1,103 @@
+import { MAP_BOUNDS } from "./config.ts";
+import { fromDay, toDay } from "./dates.ts";
+import { nearestStations, type Station, type StreetData } from "./geo.ts";
+import { groupFor } from "./groups.ts";
+import type { Dataset, Report } from "./types.ts";
+
+/*
+ * Made-up incidents on Vidyavihar's real streets. No public source gives
+ * individual crimes with locations for Mumbai, so this stands in until real
+ * records are connected. Every count, location, date and time is invented.
+ */
+
+const THROUGH = "2026-12-20";
+const DAYS = 90;
+
+/** [offence, incidents, share detected]. Sexual offences are left out, because a mapped point can identify a victim. */
+const OFFENCES: [string, number, number][] = [
+  ["Theft", 118, 0.45],
+  ["Motor vehicle theft", 46, 0.5],
+  ["House-breaking", 28, 0.6],
+  ["Robbery", 22, 0.7],
+  ["Chain snatching", 20, 0.65],
+  ["Snatching", 18, 0.65],
+  ["Extortion", 12, 0.75],
+  ["Rioting", 8, 0.9],
+  ["Attempt to murder", 6, 0.85],
+  ["Dacoity", 3, 0.7],
+  ["Murder", 2, 0.5],
+];
+
+/** Chance of each hour, midnight first: a plain evening-heavy curve. */
+const HOURS = [3, 2, 2, 1, 1, 1, 2, 3, 4, 5, 5, 5, 5, 5, 5, 5, 6, 7, 8, 9, 9, 8, 6, 4];
+
+/** Small seeded generator, so every load gives the same sample. */
+function random(seed: number) {
+  return () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function picker(weights: number[], next: () => number) {
+  let sum = 0;
+  const totals = weights.map((w) => (sum += w));
+  return () => {
+    const target = next() * sum;
+    let low = 0;
+    let high = totals.length - 1;
+    while (low < high) {
+      const mid = (low + high) >> 1;
+      if (totals[mid] <= target) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  };
+}
+
+export function sampleDataset(streets: StreetData, stations: Station[]): Dataset {
+  const next = random(20261220);
+  const end = toDay(THROUGH);
+  const pickHour = picker(HOURS, next);
+  const [west, south, east, north] = MAP_BOUNDS;
+  const local = streets.stretches.filter(([, , , [lng, lat]]) => lng >= west && lng <= east && lat >= south && lat <= north);
+  const pickStretch = picker(local.map(() => (next() < 0.08 ? 9 : 1)), next);
+
+  const incidents = OFFENCES.flatMap(([offence, count, detectedShare]) =>
+    Array.from({ length: count }, (): Omit<Report, "id" | "caseNumber"> => {
+      const line = local[pickStretch()][3];
+      const i = Math.floor(next() * (line.length / 2 - 1)) * 2;
+      const t = next();
+      // Up to about 8 m either side of the centre line, where buildings and kerbs are.
+      const lng = line[i] + (line[i + 2] - line[i]) * t + (next() - 0.5) * 0.00015;
+      const lat = line[i + 1] + (line[i + 3] - line[i + 1]) * t + (next() - 0.5) * 0.00015;
+      return {
+        offence,
+        detail: "",
+        group: groupFor(offence),
+        date: fromDay(end - Math.floor(next() * DAYS)),
+        time: `${String(pickHour()).padStart(2, "0")}:${String(Math.floor(next() * 60)).padStart(2, "0")}`,
+        lat,
+        lng,
+        address: "",
+        place: "",
+        station: nearestStations({ lng, lat }, stations, 1)[0].station.name,
+        detected: next() < detectedShare,
+      };
+    }),
+  );
+
+  incidents.sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`));
+  return {
+    incidents: incidents.map((incident, i) => {
+      const number = `SAMPLE-${String(incidents.length - i).padStart(4, "0")}`;
+      return { ...incident, id: number, caseNumber: number };
+    }),
+    through: THROUGH,
+    days: DAYS,
+    sourceName: "simulated sample",
+    simulated: true,
+  };
+}
