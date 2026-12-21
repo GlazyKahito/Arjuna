@@ -346,6 +346,8 @@ A first round of settings was stopped after four runs, also on training videos o
 | `python eval/market_mesh.py mesh 0.9 [human]` | Uses cached look vectors from `eval/market_features.py` |
 | `python eval/late_camera.py <camera> <seconds> <delay_s>` | One camera late on purpose. Run `compare_looks.py` first, see the file |
 | `python eval/show_cameras.py <cameras.json> <folder>` | Runs a site's recordings and makes one video of what the system saw in all cameras. Needs `ffmpeg` |
+| `python check_footage.py <folder>` | Any film, no labels: asks a person about 20 people. See [footage.md](footage.md) |
+| `python eval/prove_footage.py record <folder> <site>...` | Runs the system over the labelled sites. Then the same without `record` compares that check with the truth, `--strict` with a stricter truth |
 | `python eval/dashboard_e2e.py <dir>` | Clicks through the real page in Chrome. Start `server.py` first. Passed 9 of 9 on 2026-12-21 (Windows, Chrome). The system followed by itself in that run, so "Yes" was not pressed there; `tests/test_server.py` covers it |
 | `python eval/handoff_reliability.py` | How far to trust the stated probability. Run `wildtrack_e2e.py` on both clips first |
 | `python eval/compare_looks.py` | Another person look model in the whole system, on both clips with moved boxes. Steps are in the file |
@@ -399,6 +401,7 @@ On the second clip (624 people), checked once: yolo11s finds 57.1% and the crowd
 | Models | `./get_weights.sh` (Windows: run it in Git Bash, after creating `.venv`) |
 | WILDTRACK | `python eval/get_wildtrack.py`, again with `heldout`, then `python eval/get_ground.py` |
 | MEVA | `python -I eval/get_meva.py`: downloads about 0.7 GB, needs `ffmpeg`. CC BY 4.0, credit in the `cameras.json` it makes. Used once, see "Four new cameras: MEVA" |
+| EPFL lab and terrace | `python -I eval/get_epfl.py`: about 630 MB. For research only, from [EPFL CVLab](https://www.epfl.ch/labs/cvlab/data/data-pom-index-php/). Only used to test `check_footage.py` |
 | Market-1501 | [Lekim89/market1501](https://huggingface.co/datasets/Lekim89/market1501), unpacked into `data/market/`, then `python eval/market_features.py` |
 
 The demo videos come from the WILDTRACK script. `guardrails/osnet_ain.py` is from
