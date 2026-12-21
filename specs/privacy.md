@@ -12,7 +12,7 @@ people in general, counting or profiling them, or identifying who they are. The 
 | What | Where | How long |
 |---|---|---|
 | Pictures of tracked people and vehicles | Memory only | `retention.crops_minutes` after they were last seen (60 by default), 5,000 at most. Kept while their case is open or their alert is waiting. Gone when the program stops |
-| Look vectors, positions, tracks | Memory only | 15 minutes after the track ends, or with its case. Gone when the program stops |
+| Look vectors, positions, tracks, vehicle types | Memory only | 15 minutes after the track ends, or with its case. Gone when the program stops |
 | Who was followed, when, and who decided | `audit.log` | Forever, unless `retention.audit_days` is set. Then older entries are deleted at the start and every hour |
 | Video | Not stored | |
 

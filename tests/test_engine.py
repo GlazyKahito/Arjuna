@@ -3,7 +3,7 @@ import subprocess
 import sys
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -336,7 +336,7 @@ def test_only_people_who_could_be_mistaken_are_looked_at_every_time(tmp_path):
         return [LOOK[0] for _ in crops]
     e = engine(tmp_path, see=[PERSON], look=look, fps=5)
     run(e, 11, dt=0.2)
-    assert sum(looks) == 4                                  # alone and standing still: every 0.5 s at most
+    assert sum(looks) == 5                                  # the first three, then alone and standing still: every 0.5 s at most
     looks.clear()
     second = ("person", .9, (160, 100, 260, 400))           # someone else steps in front
     e.detector = lambda frame, **options: [PERSON, second]
@@ -451,4 +451,96 @@ def test_people_are_looked_at_in_a_few_fixed_group_sizes():
         looks = e("person", crops[:n])
         assert len(looks) == n and np.allclose(looks[0], alone[0], atol=1e-5)
     assert np.allclose(looks[:3], alone, atol=1e-5) and not np.allclose(looks[0], looks[149], atol=1e-2)
-    assert seen <= set(vision.GROUPS)
+    assert max(seen) <= vision.GROUPS[-1]
+    assert {vision.group(n, "cuda") for n in range(1, 65)} == set(vision.GROUPS) and vision.group(9, "cpu") == 9
+
+
+def test_nobody_is_followed_on_the_strength_of_one_picture(tmp_path):
+    """At 5 pictures a second, someone who stands clear used to be matched after a single look."""
+    turn = []
+
+    def look(kind, crops):          # the first picture of the stranger happens to look just like the target
+        turn.extend(crops)
+        return [LOOK[0] if len(turn) == 1 else .45 * LOOK[0] + .893 * LOOK[1] for _ in crops]
+    e = engine(tmp_path, ("A", "B"), look=look, fps=5)
+    e.t = 60.
+    e.mesh.open_case("A", 99, "person", 0., 1., LOOK[0], "test")
+    e.detector = lambda frame, **options: [PERSON]
+    e.cameras["A"].read = lambda t: None
+    run(e, 3, dt=0.2)
+    assert len(turn) == 3 and len(e.mesh.cases[1].trail) == 1
+
+
+def on_the_side(tmp_path, *cameras, **more):
+    """An engine whose vehicle looks arrive when the test says so."""
+    e, jobs = engine(tmp_path, cameras, look=lambda kind, crops: [LOOK[1] for _ in crops], **more), []
+
+    def submit(work, *args):
+        jobs.append((Future(), work, args))
+        return jobs[-1][0]
+    e.background = SimpleNamespace(submit=submit)
+    return e, lambda: [j.set_result(work(*args)) for j, work, args in jobs if not j.done()]
+
+
+def test_a_look_that_arrives_after_the_car_left_still_reaches_its_case(tmp_path):
+    e, deliver = on_the_side(tmp_path, "A", see=[CAR])
+    run(e, 1)
+    case = e.mark("A", (CAR[2][0] + 20) / 1280, (CAR[2][1] + 20) / 720)
+    assert case.mark is None
+    e.detector = lambda frame, **options: []
+    deliver()
+    run(e, 1)
+    assert np.allclose(case.mark, LOOK[1]) and np.allclose(case.trail[0]["emb"], LOOK[1])
+    assert np.allclose(next(iter(e.cameras["A"].tracks.values()))["emb"], LOOK[1])       # and an alert confirmed later has it too
+
+
+def test_a_marked_car_is_looked_at_before_a_stream_of_others(tmp_path):
+    e, deliver = on_the_side(tmp_path, "A", "B", see=[CAR])
+    new = iter(range(1000, 9999))
+    e.cameras["A"].tracker.update = lambda t, found: [next(new) for _ in found]          # always four cars never seen before
+    e.detector = SimpleNamespace(batch=lambda frames, **o: [[("vehicle", .9, (x, 100, x + 200, 300)) for x in (0, 250, 500, 750)], [CAR]])
+    run(e, 1)
+    case = e.mark("B", (CAR[2][0] + 20) / 1280, (CAR[2][1] + 20) / 720)
+    for _ in range(2):
+        deliver()
+        run(e, 1)
+    assert case.mark is not None
+
+
+def test_what_a_vehicle_was_called_is_forgotten_with_it(tmp_path):
+    e = typed_engine(tmp_path, [("vehicle", .9, CAR[2], "Bus")], [])
+    run(e, 1)
+    assert e.votes
+    e.t += FORGET + 60
+    run(e, 1)
+    assert not e.votes
+
+
+def test_the_last_picture_of_a_camera_that_went_away_is_not_kept(tmp_path):
+    e = engine(tmp_path, see=[PERSON], retention={"crops_minutes": 1})
+    run(e, 1)
+    assert e.cameras["A"].picture()
+    e.cameras["A"].read = lambda t: None
+    e.t += FORGET + 60
+    run(e, 1)
+    assert e.cameras["A"].picture() is None and not e.cameras["A"].tracks
+
+
+def test_stopping_during_a_vehicle_look_is_not_a_fault(tmp_path):
+    def look(kind, crops):
+        if kind == "vehicle" and crops:
+            time.sleep(.3)
+        return [LOOK[0] for _ in crops]
+    e = engine(tmp_path, see=[CAR], look=look)
+    e.cameras["A"].live, e.cameras["A"].last_ok = True, time.time() + 99
+    work = threading.Thread(target=e.run); work.start()
+    while not e.looking:
+        time.sleep(.01)
+    e.stopping.set(); work.join(5)
+    assert not work.is_alive() and not e.faults
+
+
+def test_the_frame_rate_is_known_at_30_pictures_a_second(tmp_path):
+    e = engine(tmp_path, fps=30)
+    run(e, 100, dt=1 / 30)
+    assert round(e.cameras["A"].rate(e.t)) == 30
