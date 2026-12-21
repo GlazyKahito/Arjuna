@@ -1,5 +1,5 @@
 #!/bin/sh
-# Download the model files into weights/ (about 1.3 GB) and check they are the ones we tested.
+# Download the model files into weights/ (about 500 MB, or 1.3 GB with `./get_weights.sh car_models`) and check they are the ones we tested.
 set -e
 cd "$(dirname "$0")"
 mkdir -p weights/plate_det weights/plate_ocr
@@ -33,8 +33,9 @@ get plate_ocr/cct_s_v2_global_plate_config.yaml \
 get uvh26_yolo11s.pt \
   12dbeb8f6fa207d19446fa652fc4313359fbec267027c8c01641004dcf1d0150 \
   https://huggingface.co/iisc-aim/UVH-26/resolve/main/weights/YOLOv11-S/UVH-26-MV-YOLOv11-S.pt
-# Car brand and model hint, for sites with "car_models" (google/siglip, Apache-2.0, 813 MB). Its small classifier,
+# Only with `./get_weights.sh car_models`: car brand and model hint (google/siglip, Apache-2.0, 813 MB). Its small classifier,
 # weights/carmodel.npz, comes from eval/carmodel_eval.py --save
+if [ "$1" = car_models ]; then
 siglip=https://huggingface.co/google/siglip-base-patch16-224/resolve/7fd15f0689c79d79e38b1c2e2e2370a7bf2761ed
 mkdir -p weights/siglip_base
 get siglip_base/config.json \
@@ -46,6 +47,7 @@ get siglip_base/model.safetensors \
 get siglip_base/tokenizer.json \
   c6e405cb7c670d56636a9402c81023a55bc6c3c53d89cf02b92f5c5005bfe920 \
   $siglip/tokenizer.json     # only for eval/carmodel_embed.py text
+fi
 # The person and vehicle type models are published as Python pickles. Keep only their tensors.
 py=.venv/bin/python; [ -x "$py" ] || py=.venv/Scripts/python.exe    # Windows
 [ -f weights/osnet_ain_msmt17_safe.pt ] || "$py" eval/convert_osnet.py

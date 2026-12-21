@@ -6,7 +6,7 @@ showing where they are as they move to the next cameras, including through a cro
 Research prototype, non-commercial. A human confirms every alert. No face recognition.
 
 ## Set it up
-You need Python 3.12, `git`, `curl`, `ffmpeg`, about 7 GB of free disk (more while installing) and ideally 16 GB of memory.
+You need Python 3.12, `git`, `curl`, `ffmpeg`, about 6 GB of free disk (more while installing) and ideally 16 GB of memory.
 Built on an Apple Silicon Mac, and also tested on Windows 11 with an NVIDIA GPU. Linux is untested.
 
 On a Mac:
@@ -14,7 +14,7 @@ On a Mac:
 ```sh
 git clone https://github.com/npmiaman/guardrails.git && cd guardrails
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
-./get_weights.sh                              # ready-made models, about 1.3 GB
+./get_weights.sh                              # ready-made models, about 500 MB
 .venv/bin/python eval/get_wildtrack.py        # demo videos, about 600 MB
 .venv/bin/python server.py demo/cameras.json
 ```

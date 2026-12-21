@@ -17,7 +17,7 @@ camera.
 
 Each step takes one picture from every camera. The detector gets them all in one go, and so does the person matcher, which
 is much faster than one after another. A person who stands clear of everyone else, where they stood in the last picture, is
-looked at twice a second; anyone else every time. The vehicle matcher runs beside this on the processor, four vehicles at a
+looked at twice a second once they have had three looks; anyone else every time. The vehicle matcher runs beside this on the processor, four vehicles at a
 time, so a vehicle's look arrives a step or more late.
 
 Live streams use the newest frame and drop the rest. Video files are read in order with nothing
@@ -62,6 +62,7 @@ server does not start. To make it, put `IDD_FGVD.tar.gz` (2.8 GB) from [Zenodo](
 `data/carmodels/fgvd/` and run, from the repo root:
 
 ```sh
+./get_weights.sh car_models                  # 813 MB, in Git Bash on Windows
 python -I eval/get_fgvd_crops.py
 python -I eval/get_commons_cars.py          # photos from Wikimedia Commons
 python eval/carmodel_embed.py fgvd
