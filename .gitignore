@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.DS_Store
+# Downloaded, never committed: datasets (their own terms) and model files (too large for GitHub)
+data/
+weights/
+*.mp4
+*.pt
+*.pth
+*.onnx
+*.pkl
+*.npz
+# Who did what, and when
+audit.log
+.env*

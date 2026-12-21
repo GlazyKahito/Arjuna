@@ -1,0 +1,83 @@
+# Guardrails: instructions for coding agents
+
+AI over CCTV cameras linked by location. When someone is marked (by an operator, or by an alert the
+operator confirms), keep showing where they are as they move from camera to camera, including through
+a crowd. Perfect identity is not the goal; knowing where the person is now is.
+
+Read the spec for the part you are changing before you change it:
+
+| Spec | Covers |
+|---|---|
+| [specs/system.md](specs/system.md) | Goal, data flow, camera config, HTTP API, what is not built |
+| [specs/tracking.md](specs/tracking.md) | The shared ground tracker and the per-camera tracker |
+| [specs/mesh.md](specs/mesh.md) | Following a case between cameras, operator decisions |
+| [specs/detection.md](specs/detection.md) | Alerts: road rules, hit-and-run, crime clips, number plates |
+| [specs/evaluation.md](specs/evaluation.md) | Test sets, commands, the scores to beat |
+
+## Commands
+
+Run from the repo root.
+
+```sh
+python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
+.venv/bin/python -m pytest -q                              # unit tests; needs no data or weights for mesh/site
+.venv/bin/python server.py demo/cameras.json               # dashboard on http://127.0.0.1:8000
+.venv/bin/python eval/wildtrack_e2e.py                     # real video, tuning clip
+.venv/bin/python eval/wildtrack_e2e.py heldout             # real video, clip never used for tuning
+.venv/bin/python eval/market_mesh.py mesh 0.9              # handoff between separate cameras
+.venv/bin/python eval/dashboard_e2e.py <screenshot dir>    # real Chrome; server must be running
+```
+
+`data/`, `weights/` and videos are not in git. See "Getting data and weights" in
+[specs/evaluation.md](specs/evaluation.md).
+
+## Code map
+
+| File | Job |
+|---|---|
+| `guardrails/engine.py` | Reads cameras, runs each step, owns alerts, crops, state and the audit log |
+| `guardrails/vision.py` | Finding people and vehicles; look vectors for matching |
+| `guardrails/site.py` | One tracker in metres shared by all ground-calibrated cameras |
+| `guardrails/tracker.py` | Tracker for a single camera without ground calibration |
+| `guardrails/mesh.py` | Cases, camera graph, handoff between cameras. Pure logic, no video |
+| `guardrails/rules.py` | Zone, wrong-way and stopped alerts |
+| `guardrails/incidents.py`, `guardrails/plates.py` | Hit-and-run and number plates. **Not wired into the engine yet** |
+| `server.py`, `static/index.html` | Local API and the operator page |
+| `eval/`, `train/`, `tests/` | Benchmarks and dataset fetchers, classifier training, unit tests |
+
+## Rules
+
+**Behaviour that must not change without the owner saying so**
+- A human confirms every alert. The system never accuses anyone; alerts are suggestions.
+- No face recognition.
+- Follow automatically only at probability 0.9 or more. Below that, ask the operator.
+- Vehicles are suggested, never followed automatically, until their calibration is measured.
+- Travel times are learned only from sightings a human confirmed.
+- Every operator action goes to the audit log.
+- The server stays on 127.0.0.1. It has no login.
+
+**Tracking changes**
+- Measure before and after with the unit tests, both WILDTRACK clips and the Market benchmark. A new
+  unit test passing is not enough: a fix for runners once passed its tests and cut the held-out
+  score from 98.8% to 89.1%.
+- Tune on the tuning clip only. Run `heldout` once, at the end, to check.
+- Report the numbers you got, including the ones that got worse. Update the table in
+  `specs/evaluation.md` when they change.
+
+**Code**
+- Positions are metres east/north of the first camera. Times are seconds since the engine started.
+- `Mesh` and `Site` do no locking. Call them with `engine.lock` held where other threads can reach them.
+- `Site` gives one track number to a person across all calibrated cameras; other cameras number their
+  own. A track is identified by `(camera, track)` everywhere.
+- Every fixed bug gets a test that fails without the fix.
+- Plain, short code. No new dependency without a reason.
+
+**Data**
+- Never commit footage, datasets, weights, crops or `audit.log`.
+- Treat downloads as untrusted: read them with `python -I`, never run code that ships with them, and
+  load weights as plain tensors (see `eval/convert_osnet.py`).
+- The project is non-commercial. YOLO11 (AGPL-3.0) and research-only datasets are fine on that
+  basis and must be reviewed if that changes.
+
+**Running things**
+- Built and tested on a 16 GB laptop. Run heavy evaluations one at a time.

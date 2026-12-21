@@ -1,0 +1,65 @@
+<!doctype html><meta charset="utf-8"><title>Guardrails</title>
+<link rel="stylesheet" href="/static/leaflet/leaflet.css">
+<script src="/static/leaflet/leaflet.js"></script>
+<style>
+ body{margin:0;font:14px system-ui;background:#111;color:#eee;display:grid;grid-template-columns:2fr 1fr;height:100vh}
+ #cams{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:8px;overflow:auto;align-content:start}
+ figure{margin:0;border:3px solid #333} figure.watch{border-color:#e6a700} figure.here{border-color:#e33}
+ figcaption{padding:4px 6px} .feed{width:100%;display:block;cursor:crosshair}
+ aside{display:flex;flex-direction:column;overflow:auto;border-left:1px solid #333}
+ #map{height:38vh;flex:none} .item{padding:8px;border-bottom:1px solid #333}
+ .row{display:flex;gap:8px;overflow-x:auto;margin:6px 0} .row img{height:110px;display:block}
+</style>
+<div id="cams"></div>
+<aside><div id="map"></div><div class="item">Click a person or vehicle to follow it. Red: seen here. Amber: expected here. <b id="note"></b> <b id="error" style="color:#f66"></b></div>
+<div id="alerts"></div><div id="cases"></div></aside>
+<script>
+const $ = id => document.getElementById(id), post = u => fetch(u, {method: 'POST'});
+const put = (el, html) => { if (el.dataset.h != html) el.innerHTML = el.dataset.h = html; };
+const judge = (c, h, same) => `post('/cases/${c}/judge?cam=${encodeURIComponent(h.cam)}&track=${h.track}&same=${same}')`;
+const pic = h => `<img src="/crop/${encodeURIComponent(h.cam)}/${h.track}">${h.cam}, ${h.first}s<br>`;
+let map, layer;
+function build(s) {
+  for (const c of s.cameras) {
+    const f = document.createElement('figure'); f.id = 'f-' + c.id;
+    f.innerHTML = `<img class="feed"><figcaption></figcaption>`;
+    const img = f.firstChild, load = () => img.src = `/view/${encodeURIComponent(c.id)}?${Date.now()}`;
+    img.onload = () => setTimeout(load, 200); img.onerror = () => setTimeout(load, 1000); load();
+    img.onclick = async e => { const r = img.getBoundingClientRect();
+      const got = await post(`/mark/${encodeURIComponent(c.id)}?x=${(e.clientX - r.left) / r.width}&y=${(e.clientY - r.top) / r.height}`);
+      $('note').textContent = (await got.json()).case ? '' : 'Nobody is being tracked at that spot. Try again.'; };
+    $('cams').append(f);
+  }
+  map = L.map('map'); layer = L.layerGroup().addTo(map);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {attribution: '© OpenStreetMap', maxZoom: 22, maxNativeZoom: 19}).addTo(map);
+  map.fitBounds(s.cameras.map(c => [c.lat, c.lon]), {padding: [40, 40]});
+}
+async function tick() {
+  const s = await (await fetch('/state')).json();
+  if (!$('cams').children.length) build(s);
+  const pos = Object.fromEntries(s.cameras.map(c => [c.id, [c.lat, c.lon]]));
+  const live = s.cases.filter(c => c.status == 'tracking');
+  const here = new Set(live.flatMap(c => c.trail.filter((h, i) => i == c.trail.length - 1 || s.t - h.last < 1.5).map(h => h.cam))), watch = new Set(live.flatMap(c => Object.keys(c.watch)));
+  $('error').textContent = s.error ? 'TRACKING PROBLEM: ' + s.error : '';
+  layer.clearLayers();
+  for (const [a, b, d] of s.links) L.polyline([pos[a], pos[b]], {color: '#888', weight: 2}).bindTooltip(d + ' m').addTo(layer);
+  for (const c of s.cases) L.polyline(c.trail.map(h => pos[h.cam]), {color: '#e33', weight: 5}).addTo(layer);
+  for (const c of live) if (c.where) L.circle([c.where.lat, c.where.lon], {radius: Math.max(c.where.sd, 1), color: '#e33', className: 'target'})
+    .bindTooltip(`Case ${c.id}${s.t - c.where.t > 1.5 ? `, last seen ${Math.round(s.t - c.where.t)} s ago` : ''}`, {permanent: true, direction: 'top'}).addTo(layer);
+  for (const [i, c] of s.cameras.entries()) {
+    const col = c.offline ? '#555' : here.has(c.id) ? '#e33' : watch.has(c.id) ? '#e6a700' : '#39f';
+    L.circleMarker(pos[c.id], {radius: 8, color: col, fillOpacity: .9}).bindTooltip(c.id, {permanent: true, direction: ['left', 'right', 'top', 'bottom'][i % 4]}).addTo(layer);
+    const f = $('f-' + c.id); f.className = here.has(c.id) ? 'here' : watch.has(c.id) ? 'watch' : '';
+    f.lastChild.textContent = c.id + (c.offline ? ' (offline)' : '');
+  }
+  put($('alerts'), s.alerts.map(a => `<div class="item"><b>Alert: ${a.rule}</b><div class="row"><div>${pic({...a, first: a.t})}</div></div>
+    <button onclick="post('/alerts/${a.id}?confirm=true')">Confirm and follow</button>
+    <button onclick="post('/alerts/${a.id}?confirm=false')">Dismiss</button></div>`).join(''));
+  put($('cases'), s.cases.map(c => `<div class="item"><b>Case ${c.id}</b> ${c.kind}, ${c.reason}: ${c.status}
+    ${c.status != 'tracking' ? '' : `<button onclick="post('/cases/${c.id}/close')">Close</button>`}
+    <div class="row">${c.trail.map((h, i) => `<div>${pic(h)}${i && c.status == 'tracking' ? `${Math.round(h.p * 100)}% <button onclick="${judge(c.id, h, false)}">Wrong</button>` : i ? '' : 'marked'}</div>`).join('')}</div>
+    ${c.maybe.length ? `Is this them?<div class="row">${c.maybe.map(h => `<div>${pic(h)}${Math.round(h.p * 100)}%
+      <button onclick="${judge(c.id, h, true)}">Yes</button><button onclick="${judge(c.id, h, false)}">No</button></div>`).join('')}</div>` : ''}</div>`).join(''));
+}
+(async function loop() { try { await tick(); } catch (e) { console.error(e); } setTimeout(loop, 700); })();
+</script>

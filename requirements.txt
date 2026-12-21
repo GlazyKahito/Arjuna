@@ -1,0 +1,12 @@
+ultralytics>=8.3
+torch
+torchvision
+opencv-python
+numpy
+scipy
+onnxruntime
+fastapi
+uvicorn
+lap
+pytest
+playwright

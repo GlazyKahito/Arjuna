@@ -1,0 +1,74 @@
+"""One tracker across calibrated cameras, on simulated people."""
+import numpy as np
+
+from guardrails.mesh import Mesh, Transit
+from guardrails.site import Site
+
+CAL = {"person": (24.9, -15.85), "vehicle": (12.0, -7.0)}
+
+
+def look(rng, base=None, same=0.8):
+    v = rng.normal(size=64)
+    v /= np.linalg.norm(v)
+    if base is None:
+        return v
+    v -= (v @ base) * base
+    return same ** 0.5 * base + (1 - same) ** 0.5 * v / np.linalg.norm(v)      # two looks: similarity ~ same
+
+
+def follow(rng, path, fps, crowd=0, cams=("A", "B"), hidden=lambda i, cam: False):
+    """Ids given to one person moving along path(t) through a standing crowd."""
+    site, me = Site(CAL), look(rng)
+    others = [(rng.uniform(-10, 10, 2), look(rng)) for _ in range(crowd)]
+    ids = []
+    for i in range(int(8 * fps)):
+        views = {}
+        for cam in cams:
+            people = [(np.array(path(i / fps)), me)] * (not hidden(i, cam)) + others
+            views[cam] = [{"kind": "person", "conf": 0.8, "emb": look(rng, e), "ground": (*(p + rng.normal(0, 0.25, 2)), 0.3)}
+                          for p, e in people]
+        site.update(i / fps, views)
+        ids += [views[c][0]["id"] for c in cams if not hidden(i, c)]
+    return ids
+
+
+def kept(ids):
+    return np.mean([i == ids[0] for i in ids])
+
+
+def test_runner_through_a_crowd_keeps_one_id():
+    for fps in (2, 3, 5):
+        scores = [kept(follow(np.random.default_rng(s), lambda t: (-9 + 1.4 * min(t, 2) + 5 * max(t - 2, 0) * (t < 5) + 15 * (t >= 5), 0),
+                              fps, crowd=25)) for s in range(12)]
+        assert np.mean(scores) > 0.9, (fps, scores)
+
+
+def test_person_hidden_from_one_camera_is_held_by_the_other():
+    ids = follow(np.random.default_rng(1), lambda t: (t, 0), 5, crowd=15, hidden=lambda i, c: c == "A" and 10 < i < 30)
+    assert kept(ids) > 0.95
+
+
+def site_case():
+    m = Mesh({"person": Transit("ABC", {}, "person")}, CAL, site="ABC")
+    e = np.eye(4)[0]
+    case = m.open_case("A", 5, "person", 0, 1, e, "test")
+    for cam in "BC":
+        assert m.observe(cam, 5, "person", 0, 1, e) == case.id
+    return m, case, e
+
+
+def test_wrong_on_a_shared_track_stays_wrong():
+    m, case, e = site_case()
+    m.reject(case.id, "B", 5)
+    m.observe("C", 5, "person", 0, 2, e)
+    assert [h["cam"] for h in case.trail] == ["A"]
+
+
+def test_closed_case_stays_closed_and_frees_the_person():
+    m, case, e = site_case()
+    m.close(case.id)
+    m.reject(case.id, "B", 5)
+    assert case.status == "closed"
+    again = m.open_case("A", 5, "person", 0, 3, e, "test")
+    assert again is not case and m.observe("B", 5, "person", 0, 3, e) == again.id
+    assert m.open_case("C", 5, "person", 0, 3, e, "test") is again
