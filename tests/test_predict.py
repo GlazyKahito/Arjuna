@@ -126,13 +126,33 @@ def test_seen_twice_at_the_same_camera():
     assert r["measured"] is None and r["cameras"]
 
 
+def chances(trips=(), seen=(("start", 0),), waited=0, cams=CAMS, **more):
+    r = expect(TOWN, cams, list(seen), waited, "walk", past=Past(trips), **more)
+    return {c["id"]: c["p"] for c in r["cameras"]}, r
+
+
 def test_goes_where_others_went():
-    """Five confirmed trips put a camera first that the map puts last. One does not, against a map that is sure."""
-    ask = lambda trips, **k: expect(TOWN, CAMS, [("start", 0)], 0, "walk", past=Past([("walk", "start", "far east", 500)] * trips), **k)
-    order = lambda r: [c["id"] for c in r["cameras"]]
-    assert order(ask(0))[0] != "far east" and order(ask(5))[0] == "far east"
-    assert order(ask(1, heading=270))[0] == "west" and order(ask(5, heading=270))[0] == "far east"
-    assert ask(5)["learned"] == 5 and ask(0)["learned"] == 0
+    """The map puts the far camera last. Every confirmed trip there moves it up, and five put it first."""
+    p = [chances([("walk", "start", "far east", 500)] * n)[0] for n in (0, 1, 5)]
+    assert min(p[0], key=p[0].get) == "far east" and p[0]["far east"] < p[1]["far east"] < p[2]["far east"]
+    assert max(p[2], key=p[2].get) == "far east"
+
+
+def test_the_watch_list_is_as_long_as_it_has_to_be():
+    """Short when others all went one way, longer when nothing is known."""
+    unsure, sure = chances()[1], chances([("walk", "start", "east", 200, 90)] * 20, heading=90)[1]
+    assert 1 <= sure["watch"] < unsure["watch"] <= len(unsure["cameras"])
+    held = sum(c["p"] for c in unsure["cameras"][:unsure["watch"]]) / (1 - unsure["gone"])
+    assert held >= .9
+
+
+def test_every_signal_has_a_weight():
+    from guardrails.predict import MODES, _weights, signals
+    for mode in MODES:
+        ids, rows, far, again = signals(TOWN, CAMS, "start", None, mode, 90, Past())
+        w = _weights()["modes"][mode]
+        assert rows.shape == (len(ids), len(w["weights"])) == (len(ids), len(w["mean"])) == (len(ids), len(w["spread"])) and min(w["spread"]) > 0
+        assert .5 < w["enough"] < 1 and .5 < w["enough_without_trips"] < 1 and set(far) == set(ids) and 0 < again < 1
 
 
 def test_with_past_trips_it_still_adds_up_to_one():
@@ -143,8 +163,11 @@ def test_with_past_trips_it_still_adds_up_to_one():
 
 
 def test_trips_in_another_direction_or_by_another_way_of_travelling_count_less():
-    n = lambda heading, mode="walk": Past([("walk", "start", "north", 200, 0)] * 4).counts(mode, "start", heading).get("north", (0,))[0]
-    assert n(0) == n(None) == 4 and n(90) == 1 and n(0, "vehicle") == 0
+    north = lambda heading, mode="walk": chances([(mode, "start", "north", 200, 0)] * 4, heading=heading)[0]["north"] / chances(heading=heading)[0]["north"]
+    assert north(0, "vehicle") == pytest.approx(1)
+    more = lambda h: chances([("walk", "start", "north", 200, h)] * 4)[0]["north"]
+    assert chances([("walk", "start", "north", 200, 45)] * 4, heading=45)[0]["north"] > chances([("walk", "start", "north", 200, 225)] * 4, heading=45)[0]["north"]
+    assert more(None) > chances()[0]["north"]
 
 
 def test_a_camera_that_should_have_shown_them_by_now_loses_its_past_too():
@@ -161,6 +184,6 @@ def test_past_trips_to_a_camera_that_is_off_or_gone_are_left_out():
 
 def test_a_camera_beyond_the_map_can_be_learned():
     cams = {**CAMS, "field": at(500, 500)}
-    r = expect(TOWN, cams, [("start", 0)], 0, "walk", past=Past([("walk", "start", "field", 600)] * 5))
+    p, r = chances([("walk", "start", "field", 600)] * 5, cams=cams)
     c = {c["id"]: c for c in r["cameras"]}["field"]
-    assert r["cameras"][0]["id"] == "field" and c["from"] < 600 < c["to"]
+    assert p["field"] > 5 * chances(cams=cams)[0]["field"] and c["from"] < 600 < c["to"]

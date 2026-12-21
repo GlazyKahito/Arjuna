@@ -6,8 +6,12 @@ should have shown them by now lose weight, and what is left are the slow, the hi
 Nothing here is random, and nothing is decided: it only says where to look. See specs/predict.md.
 """
 import heapq
+import json
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
+from pathlib import Path
+
+import numpy as np
 
 TOLD = 30.0         # m along a route before its direction counts as the direction somebody took
 CELL = 1e-4         # degrees, about 11 m
@@ -198,7 +202,8 @@ def predict(roads, cameras, last, waited, speed, spread, heading=None, trust=2.0
 # and whether they are bound to streets for cars. Chosen on half of the people in eval/next_camera.py.
 MODES = {"walk": (1.4, 0.45, 400.0, 0.1, False), "bicycle": (4.0, 0.45, 800.0, 0.1, False), "vehicle": (8.0, 0.8, 1000.0, 0.03, True)}
 BLEND = 0.5         # weight of a measured speed against the usual one
-MAP, OTHERWISE = 2.0, 0.25      # the map counts as much as this many confirmed trips; a trip that left in another direction as this much of one
+MAP = 2.0           # the map counts as much as this many confirmed trips
+WEIGHTS = Path(__file__).with_name("next_camera.json")         # made by eval/train_next.py
 
 
 class Past:
@@ -206,38 +211,59 @@ class Past:
     Only teach it trips a human confirmed, so that mistakes do not reinforce themselves. It holds no identities."""
 
     def __init__(self, trips=()):
-        self.trips = defaultdict(list)      # (mode, camera) -> [(next camera, seconds, heading or None)]
+        self.trips, self.into = defaultdict(list), defaultdict(list)    # (mode, camera) -> [(next camera, seconds, heading, camera before)], and [where from]
         for t in trips:
             self.learn(*t)
 
-    def learn(self, mode, a, b, seconds, heading=None):
-        self.trips[mode, a].append((b, max(float(seconds), 1.0), heading))
-
-    def counts(self, mode, a, heading=None):
-        """{next camera: (trips, their middle time)}. Trips that left the same way as this one count in full."""
-        out = defaultdict(lambda: [0.0, []])
-        for b, seconds, h in self.trips.get((mode, a), ()):
-            alike = heading is None or h is None or math.cos(math.radians(h - heading)) > 0.5
-            out[b][0] += 1 if alike else OTHERWISE
-            out[b][1].append(seconds)
-        return {b: (n, sorted(s)[len(s) // 2]) for b, (n, s) in out.items()}
+    def learn(self, mode, a, b, seconds, heading=None, before=None):
+        self.trips[mode, a].append((b, max(float(seconds), 1.0), heading, before))
+        self.into[mode, b].append(a)
 
 
-def _with_past(r, counts, waited, speed, spread, last):
-    """Mix what the map says with where others went. r: the map's answer for the moment they were lost."""
-    known = {c["id"]: c for c in r["cameras"]}
-    for c, (_, s) in counts.items():        # further away than the map looks: judged by the time others took
-        known.setdefault(c, {"id": c, "p": 0.0, "metres": round(s * speed), "from": s * math.exp(-1.645 * spread), "to": s * math.exp(1.645 * spread)})
-    seen = 1 - r["gone"]
-    whole = MAP + sum(n for n, _ in counts.values())
-    left = {}
-    for c, k in known.items():
-        share = (MAP * k["p"] / seen + counts.get(c, (0,))[0]) / whole if seen else counts.get(c, (0,))[0] / whole
-        left[c] = seen * share * later(k["metres"], waited, speed, 1.0 if c == last else spread)
-    total = sum(left.values()) + r["gone"]
-    if not total:
-        return r
-    return {**r, "gone": r["gone"] / total, "cameras": sorted(({**k, "p": left[c] / total} for c, k in known.items()), key=lambda c: -c["p"])}
+def signals(roads, cameras, last, before, mode, heading, past, offline=()):
+    """What is known about every camera that could be next, one row each: (cameras, rows, metres there, share who are seen again)."""
+    _, _, usual, back, driving = MODES[mode]
+    ask = lambda heading: predict(roads, cameras, last, 0, 1.0, .5, heading, offline=offline, usual=usual, back=back, driving=driving, area=False)
+    r = ask(heading)
+    if r is None:
+        return None
+    share = lambda r: {c["id"]: c["p"] / max(1 - r["gone"], 1e-9) for c in r["cameras"]}
+    there, told, blind = {c["id"]: c["metres"] for c in r["cameras"]}, share(r), share(r if heading is None else ask(None))
+    trips, on = past.trips.get((mode, last), ()), lambda c: c in cameras and c not in offline
+    alike = [heading is None or h is None or math.cos(math.radians(h - heading)) > 0.5 for _, _, h, _ in trips]
+    every, same = Counter(t[0] for t in trips), Counter(t[0] for t, ok in zip(trips, alike) if ok)
+    prev, new = Counter(t[0] for t in trips if before and t[3] == before), Counter(t[0] for t in trips[-5:])
+    ways, two = Counter(past.into.get((mode, last), ())), Counter()
+    for b, n in every.items():          # and where they went after that
+        for t in past.trips.get((mode, b), ())[-60:]:
+            two[t[0]] += n / len(trips) / 60
+    at = cameras[last]
+    crow = {c: metres(at, p) for c, p in cameras.items()}
+    close = sorted(crow, key=crow.get)
+    place, rank = {c: i for i, c in enumerate(close)}, {c: i for i, c in enumerate(sorted(told, key=told.get, reverse=True))}
+    ids = sorted(c for c in {*told, *every, *ways, *close[:12], last} if on(c))
+    rows = []
+    for c in ids:
+        node = roads.nearest(cameras[c])
+        size = roads.size[node] if node is not None else -1
+        rows.append((math.log((MAP * told.get(c, 0) + same[c]) / (MAP + sum(same.values())) + 1e-3), math.log((MAP * told.get(c, 0) + every[c]) / (MAP + len(trips)) + 1e-3),
+                     math.log(told.get(c, 0) + 1e-5), math.log(blind.get(c, 0) + 1e-5), math.log(prev[c] + .1), math.log(new[c] + .1), math.log(ways[c] + .1),
+                     math.log1p(min(len(past.into.get((mode, c), ())), 80)), math.log(min(there.get(c, 9999), 6000) + 50), math.log(crow[c] + 50), math.log1p(min(place[c], 60)), math.log1p(min(rank.get(c, 60), 60)),
+                     math.cos(math.radians(bearing(at, cameras[c]) - heading)) if heading is not None and c != last else 0, c == last, c == before, math.log(two[c] + .01), size == 3, size <= 0, c not in there, not every[c]))
+    return ids, np.array(rows, float).reshape(len(ids), -1), {c: there.get(c, round(1.3 * crow[c])) for c in ids}, 1 - r["gone"]
+
+
+def _weights(memo={}):
+    if not memo:
+        memo.update(json.loads(WEIGHTS.read_text(encoding="utf-8")))
+    return memo
+
+
+def ranked(rows, w):
+    """Signals -> chances that add up to one."""
+    v = (rows - w["mean"]) / w["spread"] @ np.array(w["weights"])
+    v = np.exp(v - v.max())
+    return v / v.sum()
 
 
 def between(roads, a, b, driving=False, reach=6000.0):
@@ -258,7 +284,8 @@ def between(roads, a, b, driving=False, reach=6000.0):
 def expect(roads, cameras, seen, waited, mode="walk", heading=None, offline=(), miss=0.15, past=None, area=True):
     """The same question again after every sighting. seen: [(camera, seconds), ...], oldest first; `waited` s since the last.
     From two sightings it works out the average speed and the direction they arrived in. A speed that no way explains
-    (too fast for this mode) is not used. heading: compass degrees, if somebody saw which way they went. past: a Past, if any."""
+    (too fast for this mode) is not used. heading: compass degrees, if somebody saw which way they went. past: a Past, if any.
+    The cameras come in the order learned in eval/train_next.py. Watch the first `watch` of them."""
     speed, spread, usual, back, driving = MODES[mode]
     trail, measured = [], None
     for (a, t0), (b, t1) in zip(seen, seen[1:]):
@@ -272,9 +299,31 @@ def expect(roads, cameras, seen, waited, mode="walk", heading=None, offline=(), 
         heading = bearing(path[i], path[-1]) if metres(path[i], path[-1]) > 5 else None
     if fits:                            # they may have waited somewhere on the way, so this only moves the usual speed
         speed = math.exp((1 - BLEND) * math.log(speed) + BLEND * math.log(measured))
-    ask = lambda waited, area: predict(roads, cameras, seen[-1][0], waited, speed, spread, heading, miss=miss, offline=offline, usual=usual, back=back, driving=driving, area=area)
-    r, last = ask(waited, area), seen[-1][0]
-    learned = {c: v for c, v in past.counts(mode, last, heading).items() if c in cameras and c not in offline} if past and r else {}
-    if learned:
-        r = {**r, **_with_past(ask(0, False), learned, waited, speed, spread, last)}
-    return r and {**r, "learned": round(sum(n for n, _ in learned.values()), 2), "trail": trail, "measured": measured, "believed": fits, "speed": speed, "heading": heading}
+    last, before = seen[-1][0], next((c for c, _ in reversed(seen[:-1]) if c != seen[-1][0]), None)
+    known = signals(roads, cameras, last, before, mode, heading, past or Past(), offline)
+    if known is None:
+        return None
+    ids, rows, far, again = known
+    took = defaultdict(list)
+    for b, seconds, _, _ in (past or Past()).trips.get((mode, last), ()):
+        took[b].append(seconds)
+    out = []
+    for c, share in zip(ids, ranked(rows, _weights()["modes"][mode]) if ids else ()):
+        d, s = (2 * usual / 6, 1.0) if c == last else (far[c], spread)
+        if len(took[c]) >= 3 and c != last:     # how long others took says more than the map
+            d = speed * float(np.median(took[c]))
+        out.append({"id": c, "p": again * float(share) * later(d, waited, speed, s), "metres": round(far[c]), "from": d / speed * math.exp(-1.645 * s), "to": d / speed * math.exp(1.645 * s)})
+    everything = sum(c["p"] for c in out) + 1 - again
+    for c in out:
+        c["p"] /= everything
+    out.sort(key=lambda c: -c["p"])
+    gone = (1 - again) / everything
+    # how many cameras have to be watched to hold the right one 9 times in 10, if they show up again at all
+    enough = _weights()["modes"][mode]["enough" if past and past.trips.get((mode, last)) else "enough_without_trips"]
+    reach, watch = 0.0, 0
+    while watch < len(out) and reach < enough * (1 - gone):
+        reach, watch = reach + out[watch]["p"], watch + 1
+    r = {"cameras": out, "gone": gone, "watch": watch, "learned": len(past.trips.get((mode, last), ())) if past else 0}
+    if area:
+        r["area"] = predict(roads, cameras, last, waited, speed, spread, heading, miss=miss, offline=offline, usual=usual, back=back, driving=driving)["area"]
+    return {**r, "trail": trail, "measured": measured, "believed": fits, "speed": speed, "heading": heading}

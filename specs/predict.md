@@ -19,52 +19,44 @@ film with streets to test on.
 6. **Nothing seen yet.** A camera that should have shown them by now loses weight. The ones further on gain, and so does the
    chance that they stopped, went indoors or slipped past.
 
-7. **Where others went.** `Past` holds trips a human confirmed: from, to, seconds, direction. Give it to `expect` and those counts are
-   mixed with the map, which weighs as much as 2 trips. A trip that left in another direction counts for a quarter. Never teach it
-   automatic links: mistakes would then confirm themselves. A new site starts with the map alone.
+7. **Where others went.** `Past` holds trips a human confirmed: from, to, seconds, direction and the camera before. Give it to
+   `expect`. Never teach it automatic links: mistakes would then confirm themselves. It also works without any.
+8. **The order.** 20 signals for every camera that could be next, such as the map's answer, the trips there, in the same direction,
+   from the same camera before, the way back, distance and turn. `next_camera.json` says how much each counts, for each way of
+   travelling. `eval/train_next.py` learned that from half of the people.
+9. **The watch list.** `watch` says how many cameras from the top to watch: as many as it took to hold the right one in 92% of the
+   tuning cases. It is short when others all went one way, long when little is known.
 
 Somebody who gets on a motorcycle: choose `vehicle` and go on from that camera. The system never switches by itself.
 
 ## Does it work?
 Tested on real GPS journeys (Microsoft GeoLife, Beijing) over the real streets, with pretend cameras at random street points. Each
-time somebody left one camera and reached another within 30 minutes, it had to name that other one. The settings were chosen on
-one half of the people. This is the other half, run once:
+time somebody left one camera and reached another within 30 minutes, it had to name that other one. Everything was learned and
+chosen on one half of the people. This is the other half. Earlier trips are always those of other people.
 
-| 10 cameras per km², like Vidyavihar | Losses | Right one first | In the first three |
-|---|---|---|---|
-| **On foot**: nearest cameras | 401, 13 people | 39% | 62% |
-| today's watch list | | 18% | 57% |
-| streets and direction | | 38% | **72%** |
-| and earlier trips of others | | 45% | **71%** |
-| **Bicycle**: nearest cameras | 450, 10 people | 29% | 44% |
-| today's watch list | | 11% | 42% |
-| streets and direction | | 24% | **52%** |
-| and earlier trips of others | | 40% | **58%** |
-| **Car or taxi**: nearest cameras | 450, 10 people | 16% | 38% |
-| today's watch list | | 8% | 38% |
-| streets and direction | | 34% | **44%** |
-| and earlier trips of others | | 60% | **73%** |
-| **Bus**: nearest cameras | 450, 11 people | 21% | 44% |
-| today's watch list | | 13% | 44% |
-| streets and direction | | 42% | **57%** |
-| and earlier trips of others | | 54% | **67%** |
+| About 450 cameras, 10 per km² like Vidyavihar | Losses | Nearest cameras, first 3 | First 3 | First 10 | On the watch list | Its usual length |
+|---|---|---|---|---|---|---|
+| On foot, with earlier trips | 401, 13 people | 62% | 80% | 95% | **93%** | 5 |
+| first day, none yet | | | 79% | 95% | 92% | 6 |
+| Bicycle, with earlier trips | 450, 10 people | 44% | 69% | 84% | **88%** | 16 |
+| first day | | | 63% | 81% | 91% | 27 |
+| Car or taxi, with earlier trips | 450, 11 people | 38% | 85% | 95% | **94%** | 11 |
+| first day | | | 76% | 91% | 96% | 23 |
+| Bus, with earlier trips | 450, 11 people | 44% | 83% | 94% | **97%** | 15 |
+| first day | | | 78% | 93% | 98% | 21 |
 
-The streets were run on this half once before, when buses and cars were still one group ("vehicle", 49%). Learning from trips was
-chosen on the tuning half, then run here once.
+- **With 3 cameras per km² the list is not long enough**: it held the right one in 86% of cases on foot (70 losses), 58% by bicycle, 94%
+  by car and 88% by bus. It was fitted at 10 per km².
+- One list in ten is much longer: 11 on foot, 35 to 41 otherwise.
+- This half of the people had been used twice before to test earlier versions, so it is no longer quite unseen. The versions before
+  had 72%, 52%, 44% and 57% in the first three (map and direction), then 71%, 58%, 73% and 67% (with trips simply counted).
+- The first three alone do not reach 90%. People choose where they go, and near a crossing several cameras are equally likely.
+- Tried and left out, because they gave 2 points or less or made it worse: trusting the direction more or less, preferring to go
+  straight on, several ways to each place, popular streets, and one-way streets. Boosted trees did 1 to 3 points better than these
+  weights for some, but need another package.
 
-- **What was missing is where people usually go.** In 65 to 75% of the misses the route was right, but other directions were put
-  above it. A map cannot know that. The gain for cars is not from a few busy routes: without the five commonest it is 48% to 74%.
-- **On foot it gained nothing**, and with 3 cameras per km² it was a little worse for walkers (71% to 66%, 70 losses) and cyclists
-  (35% to 31%). Cars there went from 44% to 83%, buses from 59% to 66%.
-- **The direction they left in matters.** Without it, on foot 69%, bicycle 52%, car 69%, bus 65%, all with earlier trips.
-- **The chances are too confident**: "87%" was right in 76% of cases, and in 49% with few cameras. Use the order, not the number.
-- **The time window** held the arrival in 61% of cases on foot and 87 to 88% of the others.
-
-Tried on the tuning half and left out, because they changed the first three by 2 points or less or made it worse: trusting the
-direction more or less, preferring to go straight on, several ways to each place, streets that are popular anywhere, the camera
-before the last one, and one-way streets (6 points worse for buses).
-
-`python -I eval/get_journeys.py`, then `python eval/next_camera.py heldout 10`.
+`python -I eval/get_journeys.py`, then `python eval/train_next.py collect tune`, `fit`, `collect heldout` and `test heldout`.
+`eval/next_camera.py` compares the simpler methods.
 
 ## What a witness said
 `guardrails/witness.py` turns words into the way of travelling, the direction and how long ago. **Off unless something calls it.** It
