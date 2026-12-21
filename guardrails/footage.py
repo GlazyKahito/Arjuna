@@ -2,8 +2,8 @@
 
 1. `record` runs the real engine over the recordings and keeps what it saw.
 2. `warnings_of` counts mistakes that show without knowing who is who.
-3. `questions` picks people and lookalikes for a human, who says which are the same person. The page never shows what the system
-   thought, so the answer is not led by it.
+3. `everything` picks what to ask a human: who is the same person or vehicle, whether one number stayed on one of them, and whom it
+   missed in a picture. The page never shows what the system thought of a match, so the answer is not led by it.
 4. `result` compares those answers with what the system did.
 """
 import json
@@ -21,7 +21,9 @@ from .mesh import Mesh, Transit, build_graph
 
 VIDEOS = {".mp4", ".avi", ".mkv", ".mov", ".m4v", ".ts", ".webm"}
 SHORT = 2.0         # s, tracks shorter than this are not asked about
-SHOTS, PICTURES = 1.0, 4        # s between saved pictures of a track; how many of them are shown
+SHOTS, PICTURES = 1.0, 8        # s between saved pictures of a track; how many of them are kept
+STILLS = 3          # whole pictures kept from each camera, to ask whom it missed
+LONG = 4.0          # s, tracks at least this long are asked about on their own: a number moves on to somebody else over time
 OPTIONS = 8         # people offered per question
 SEARCH = 200        # more people looked at to find some whom it followed by itself
 FEW = 10            # fewer people than this behind a figure: no verdict
@@ -54,16 +56,18 @@ def record(config, out, seconds=None, say=print):
     e.detector.load(), e.embed.load()
     e.background = ThreadPoolExecutor(1)
     seen, told, paths, shots = [], [], defaultdict(dict), defaultdict(list)
-    size, people, frames = {}, defaultdict(lambda: [0, 0]), defaultdict(list)
+    size, counted, frames, stills = {}, defaultdict(lambda: [0, 0]), defaultdict(list), defaultdict(list)
     place, process = e._place, e._process
 
     def counting(cam, frame, raw):
         size[cam.id] = frame.shape[1], frame.shape[0]
         frames[cam.id].append(float(frame[::16, ::16].mean()))
         for kind, _, box, *_ in raw:
-            if kind == "person":
-                people[cam.id][0] += 1
-                people[cam.id][1] += big_enough(box)
+            counted[cam.id, kind][0] += 1
+            counted[cam.id, kind][1] += big_enough(box)
+        if len(stills[cam.id]) < STILLS and e.t >= end * (len(stills[cam.id]) + .5) / STILLS:
+            small = cv2.resize(frame, None, fx=(r := min(1, 1600 / frame.shape[1])), fy=r, interpolation=cv2.INTER_AREA)
+            stills[cam.id].append((e.t, cv2.imencode(".jpg", small)[1].tobytes()))
         return place(cam, frame, raw)
 
     def watching(cam, frame, found):
@@ -99,8 +103,13 @@ def record(config, out, seconds=None, say=print):
             name = f"{len(names)}_{len(names[cam, track])}.jpg"
             (folder / name).write_bytes(jpeg)
             names[cam, track].append([t, name])
-    info = {"cameras": [{"id": c.id, "size": size.get(c.id), "fps": round(c.fps, 1), "length": round(c.cap.get(cv2.CAP_PROP_FRAME_COUNT) / c.fps, 1),
-                         "mapped": c.ground.H is not None, "people": people[c.id][0], "big": people[c.id][1],
+    whole = []
+    for n, (cam, t, jpeg) in enumerate((cam, *s) for cam, all_ in stills.items() for s in all_):
+        (folder / f"still_{n}.jpg").write_bytes(jpeg)
+        whole.append([cam, t, f"still_{n}.jpg"])
+    info = {"stills": whole, "cameras": [{"id": c.id, "size": size.get(c.id), "fps": round(c.fps, 1), "length": round(c.cap.get(cv2.CAP_PROP_FRAME_COUNT) / c.fps, 1),
+                         "mapped": c.ground.H is not None, "people": counted[c.id, "person"][0], "big": counted[c.id, "person"][1],
+                         "vehicles": counted[c.id, "vehicle"][0], "big_vehicles": counted[c.id, "vehicle"][1],
                          "light": round(float(np.mean(frames[c.id])), 1) if frames[c.id] else None} for c in e.cameras.values()],
             "graph": e.graph, "seconds": round(e.t, 1), "step": e.step_s, "faults": list(e.faults.values()),
             "guessed": bool(json.loads(Path(config).read_text(encoding="utf-8")).get("guessed"))}
@@ -185,10 +194,10 @@ def follow(tape, mark, auto=0.9):
 
 # ---------------------------------------------------------------- 2. mistakes that show without labels
 
-def warnings_of(tape):
+def warnings_of(tape, kind="person"):
     """Counts of things that should not happen. Which of them mean something was tested in eval/prove_footage.py."""
-    slope, offset = load_calibration()["person"]
-    people = {k: v for k, v in tape.tracks.items() if v["kind"] == "person"}
+    slope, offset = load_calibration()[kind]
+    people = {k: v for k, v in tape.tracks.items() if v["kind"] == kind}
     long = {k: v for k, v in people.items() if v["last"] - v["first"] >= SHORT}
     out = {"people_tracks": len(people), "long_tracks": len(long)}
     # one number ends and another begins on the same spot
@@ -206,8 +215,8 @@ def warnings_of(tape):
     out["broken"] = broken / max(len(people), 1)
     # one number, but the clothes change
     looks = defaultdict(list)
-    for cam, i, kind, t, _, look, _ in tape.seen:
-        if kind == "person" and look is not None:
+    for cam, i, k, t, _, look, _ in tape.seen:
+        if k == kind and look is not None:
             looks[cam, i].append(look)
     checked = [k for k in long if len(looks[k]) >= 8]
     changed = []
@@ -219,8 +228,8 @@ def warnings_of(tape):
     out["changed"], out["changed_tracks"] = len(changed) / max(len(checked), 1), [list(k) for k in changed]
     # one number in two mapped cameras, at two places
     spots, apart = defaultdict(dict), defaultdict(list)
-    for cam, i, kind, t, _, _, ground in tape.seen:
-        if ground and kind == "person":
+    for cam, i, k, t, _, _, ground in tape.seen:
+        if ground and k == kind:
             spots[i, t][cam] = ground
     for (i, _), at in spots.items():
         for a in at:
@@ -252,11 +261,11 @@ def close_calls(tape, mark, did):
 
 # ---------------------------------------------------------------- 3. questions for a human
 
-def questions(tape, people=20, seed=0):
-    """Random people, each with the tracks the system linked to them and the ones that look most like them, in random order.
+def questions(tape, people=20, seed=0, kind="person"):
+    """Random people (or vehicles), each with the tracks the system linked to them and the ones that look most like them, in random order.
     After those, at least FEW more (if there are) whom it followed by itself: that is rare, and the mistake that matters most."""
     rng, ask = random.Random(seed), []
-    usable = [k for k, v in tape.tracks.items() if v["kind"] == "person" and v["last"] - v["first"] >= SHORT and v["look"] is not None and tape.pictures.get(k)]
+    usable = [k for k, v in tape.tracks.items() if v["kind"] == kind and v["last"] - v["first"] >= SHORT and v["look"] is not None and tape.pictures.get(k)]
     by_cam = defaultdict(list)
     for k in sorted(usable):
         by_cam[k[0]].append(k)
@@ -264,12 +273,12 @@ def questions(tape, people=20, seed=0):
         rng.shuffle(v)
     marks = [v[i] for i in range(max(map(len, by_cam.values()), default=0)) for v in by_cam.values() if i < len(v)]     # every camera in turn
     followed = 0
-    for n, mark in enumerate(marks[:people + SEARCH]):
+    for n, mark in enumerate(marks[:people + (SEARCH if kind == "person" else 0)]):       # vehicles are never followed by itself
         if n >= people and followed >= max(FEW, people // 2):
             break
         did = follow(tape, mark)
         m = tape.tracks[mark]
-        free = [k for k, v in tape.tracks.items() if k != mark and v["kind"] == "person" and v["look"] is not None and tape.pictures.get(k)
+        free = [k for k, v in tape.tracks.items() if k != mark and v["kind"] == kind and v["look"] is not None and tape.pictures.get(k)
                 and v["last"] - v["first"] >= 0.6 and not (k[0] == mark[0] and v["first"] <= m["last"] and m["first"] <= v["last"])]
         alone = any(did[k][0] == "followed" for k in free if k in did)
         followed += alone
@@ -291,6 +300,21 @@ def questions(tape, people=20, seed=0):
     return ask
 
 
+def everything(tape, people=20, seed=0):
+    """All that is asked: people, half as many vehicles, single tracks of both, and whole pictures."""
+    ask = questions(tape, people, seed) + [{"kind": "vehicle", **q} for q in questions(tape, people // 2, seed, "vehicle")]
+    rng = random.Random(seed)
+    for kind in ("person", "vehicle"):      # by lot, or the share of good ones would say nothing about the rest
+        long = sorted(k for k, v in tape.tracks.items() if v["kind"] == kind and v["last"] - v["first"] >= LONG and len(tape.pictures.get(k, ())) > 1)
+        ask += [{"type": "one", "kind": kind, "track": list(k)} for k in rng.sample(long, min(people // 2, len(long)))]
+    at = defaultdict(list)
+    for cam, i, kind, t, box, _, _ in tape.seen:
+        at[cam, round(t, 3)].append([kind, *box])
+    sizes = {c["id"]: c["size"] for c in tape.info["cameras"]}
+    ask += [{"type": "missed", "cam": cam, "t": t, "picture": name, "size": sizes[cam], "boxes": at[cam, round(t, 3)]} for cam, t, name in tape.info.get("stills", ())]
+    return ask
+
+
 # ---------------------------------------------------------------- 4. the score
 
 def margin(share, n, z=1.96):
@@ -302,6 +326,33 @@ def margin(share, n, z=1.96):
 
 
 def result(ask, answers):
+    """The score for people, and under "vehicle", "one" and "missed" that of the other questions. See `_again` for the answers.
+    one: [pictures that show somebody else]. missed: [x, y, kind] for each one without a box, places from 0 to 1, and
+    ["box", number] for a box with nothing in it or a second box on the same one."""
+    get = lambda n: answers.get(str(n), answers.get(n))
+    pick = lambda want: [(q, get(n)) for n, q in enumerate(ask) if want(q)]
+    split = lambda pairs: _again([q for q, _ in pairs], {n: a for n, (_, a) in enumerate(pairs)})
+    out = split(pick(lambda q: "type" not in q and q.get("kind", "person") == "person"))
+    out["vehicle"] = split(pick(lambda q: "type" not in q and q.get("kind") == "vehicle"))
+    out["one"], out["missed"] = {}, {}
+    for kind in ("person", "vehicle"):
+        a = [a for _, a in pick(lambda q: q.get("type") == "one" and q["kind"] == kind) if a is not None]
+        good = sum(not x for x in a)
+        out["one"][kind] = {"right": good, "of": len(a), "share": good / len(a) if a else None, "range": margin(good / len(a), len(a)) if a else None}
+        stills = [(q, a) for q, a in pick(lambda q: q.get("type") == "missed") if a is not None]
+        cams, wrong = defaultdict(lambda: [0, 0]), 0        # found and missed, by camera
+        for q, a in stills:
+            bad = {x[1] for x in a if x[0] == "box" and q["boxes"][x[1]][0] == kind}
+            wrong += len(bad)
+            cams[q["cam"]][0] += sum(b[0] == kind for b in q["boxes"]) - len(bad)
+            cams[q["cam"]][1] += sum(x[-1] == kind for x in a)
+        found, lost = (sum(v[i] for v in cams.values()) for i in (0, 1))
+        out["missed"][kind] = {"wrong": wrong, "found": found, "of": found + lost, "share": found / (found + lost) if found + lost else None, "pictures": len(stills), "cameras": dict(cams)}
+    out["all"] = [sum(get(n) is not None for n in range(len(ask))), len(ask)]
+    return out
+
+
+def _again(ask, answers):
     """answers: {question number: [chosen option numbers]}; None if the human could not tell, which is left out.
     n counts people, not pictures, because one person's matches go right or wrong together."""
     tally = {k: [0, 0, set()] for k in ("followed", "number", "asked", "found", "found_or_asked")}
@@ -339,6 +390,7 @@ def verdict(r, info=None):
     """What to do with it, in plain words."""
     out = []
     f, a, both = r["followed"], r["asked"], r["found_or_asked"]
+    names = {"person": "people", "vehicle": "vehicles"}
     if f["people"] < FEW:
         out.append(f"Too few automatic follows ({f['of']}, of {f['people']} people) to say how often they are right. Use longer or busier film, or answer for more people.")
     elif f["range"][1] < 0.9:
@@ -355,6 +407,15 @@ def verdict(r, info=None):
     if sum(n for *_, n in pairs) >= 2:          # one could be a slip of the finger
         names = ", ".join(f"{a_} and {b_}" for a_, b_, _ in pairs)
         out.append(f"These cameras show the same place: {names}. You found the same person in both at the same moment. The system thinks they are a walk apart, so it cannot link them. Map them, see specs/system.md")
+    if (v := r.get("vehicle")) and v["asked"]["people"] >= FEW and v["asked"]["share"] < 0.25:
+        out.append("Most of its questions about vehicles were about the wrong one. Expect to answer No often.")
+    for kind, v in r.get("one", {}).items():
+        if v["of"] >= FEW and v["range"][1] < 0.95:
+            out.append(f"{v['of'] - v['right']} of {v['of']} numbers moved from one {'person' if kind == 'person' else 'vehicle'} to another. Look at the picture, not at the number.")
+    for kind, v in r.get("missed", {}).items():
+        for cam, (found, lost) in sorted(v["cameras"].items()):
+            if lost >= 3 and lost > found:
+                out.append(f"{cam}: it missed more {names[kind]} than it found in the pictures you checked. Following cannot work there.")
     right, of = r.get("lookalikes", (0, 0))
     if of > right:
         out.append(f"{of - right} wrong automatic follow(s) happened while somebody else in view looked even more like the marked person.")

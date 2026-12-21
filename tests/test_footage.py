@@ -18,13 +18,13 @@ def look(n):
     return v
 
 
-def tape(tracks, mapped=(), cams="AB", **info):
+def tape(tracks, mapped=(), cams="AB", kind="person", **info):
     """tracks: (cam, number, first, last, look)"""
     seen, told = [], []
     for cam, i, first, last, e in tracks:
         for t in np.arange(first, last + .01, .5):
-            seen.append((cam, i, "person", float(t), [900, 300, 1000, 600], e, None))
-            told.append((cam, i, "person", float(first), float(t), e))
+            seen.append((cam, i, kind, float(t), [900, 300, 1000, 600], e, None))
+            told.append((cam, i, kind, float(first), float(t), e))
     told.sort(key=lambda s: s[4])
     facts = {"cameras": [{"id": c, "size": SIZE, "fps": 25, "length": 60, "mapped": c in mapped, "people": 100, "big": 100, "light": 120} for c in cams],
              "graph": {a: {b: 30.0 for b in cams if b != a} for a in cams}, "seconds": 60, "step": .5, "faults": [], "guessed": False, **info}
@@ -135,7 +135,7 @@ def page(tmp_path):
 
 
 def test_the_page_does_not_give_away_what_the_system_thought(page):
-    assert set(page[0].get("/questions").json()["questions"][0]) == {"mark", "options"}
+    assert set(page[0].get("/questions").json()["questions"][0]) == {"kind", "mark", "options"}
 
 
 def test_answers_are_kept(page):
@@ -175,3 +175,74 @@ def test_the_people_it_went_looking_for_do_not_count_as_noticed_again():
     ask = [{"mark": ["A", 1], "extra": True, "options": [["B", 1]], "did": [["B", 1, "followed", .95, None]], "together": []}]
     r = F.result(ask, {"0": [0]})
     assert r["followed"]["right"] == 1 and r["found"]["of"] == 0
+
+
+def test_vehicles_are_asked_about_and_scored_on_their_own():
+    cars = tape([("A", 1, 0, 5, look(0)), ("B", 2, 8, 14, look(0)), ("B", 3, 8, 14, look(1))], kind="vehicle")
+    ask = F.everything(cars)
+    n, q = next((n, q) for n, q in enumerate(ask) if q.get("mark") == ["A", 1])
+    did = {tuple(d[:2]): d[2] for d in q["did"]}
+    assert q["kind"] == "vehicle" and did[("B", 2)] == "asked" and "followed" not in did.values()      # never followed by itself
+    r = F.result(ask, {str(n): [q["options"].index(["B", 2])]})
+    assert r["answered"] == 0 and r["vehicle"]["asked"]["right"] == 1 and "vehicles" in check_footage.report(cars, r)
+
+
+def test_a_number_that_moves_to_somebody_else_is_counted():
+    """On MEVA one number went on to another person at a door, and the check did not notice."""
+    ask = [{"type": "one", "kind": "person", "track": ["A", n]} for n in range(12)]
+    r = F.result(ask, {str(n): [3] if n < 6 else None if n == 11 else [] for n in range(12)})
+    assert (r["one"]["person"]["right"], r["one"]["person"]["of"]) == (5, 11) and r["one"]["vehicle"]["of"] == 0
+    assert any("6 of 11 numbers moved from one person" in line for line in F.verdict(r))
+
+
+def test_somebody_it_never_saw_is_counted():
+    """On MEVA a silver car never got a box, and the check could not notice."""
+    boxes = [["vehicle", 0, 0, 9, 9], ["vehicle", 1, 1, 9, 9], ["person", 5, 5, 6, 9]]
+    ask = [{"type": "missed", "cam": "A", "t": 1, "picture": "x", "size": SIZE, "boxes": boxes}]
+    r = F.result(ask, {"0": [[.5, .5, "vehicle"], [.6, .5, "vehicle"], [.7, .5, "vehicle"], ["box", 1]]})
+    v = r["missed"]["vehicle"]
+    assert (v["found"], v["of"], v["wrong"]) == (1, 4, 1) and r["missed"]["person"]["share"] == 1
+    assert any(line.startswith("A: it missed more vehicles") for line in F.verdict(r))
+
+
+def test_only_long_tracks_and_whole_pictures_are_shown_on_their_own():
+    t = tape([("A", 1, 0, 3, look(0)), ("A", 2, 0, 9, look(1))], stills=[["A", 2.0, "still_0.jpg"]])
+    t.pictures = {k: v * 2 for k, v in t.pictures.items()}
+    ask = F.everything(t)
+    assert [q["track"] for q in ask if q.get("type") == "one"] == [["A", 2]]
+    still = next(q for q in ask if q.get("type") == "missed")
+    assert still["size"] == SIZE and len(still["boxes"]) == 2 and still["boxes"][0][0] == "person"
+
+
+@pytest.mark.parametrize("answer, ok", [([[.1, .2, "person"]], 200), ([["box", 0]], 200), (None, 200), ([], 200), ([["box", 5]], 422), ([[.1, 2, "person"]], 422),
+                                        ([[.1, .2, "dog"]], 422), ([[.1, .2]], 422), ([3], 422), ([["box", True]], 422), ([[]], 422)])
+def test_marks_on_a_whole_picture_are_checked(tmp_path, answer, ok):
+    t = tape([("A", 1, 0, 9, look(0))], stills=[["A", 2.0, "still_0.jpg"]])
+    (tmp_path / "pictures").mkdir()
+    (tmp_path / "pictures" / "still_0.jpg").write_bytes(b"jpeg")
+    ask = [q for q in F.everything(t) if q.get("type") == "missed"]
+    client = TestClient(check_footage.make_app(tmp_path, ask, t), base_url="http://127.0.0.1:8020")
+    assert client.post("/answer/0", content=json.dumps(answer)).status_code == ok
+    assert client.get("/result").status_code == 200 and client.get("/picture/still_0.jpg").status_code == 200
+
+
+def test_pictures_are_kept_for_the_whole_film(tmp_path, monkeypatch):
+    """Whole pictures from the start, the middle and the end, with the boxes of that moment."""
+    from guardrails import engine
+    shown = np.full((200, 300, 3), 90, np.uint8)
+    class Clip:
+        def __init__(self, id): self.id, self.fps, self.done, self.cap, self.ground = id, 25, False, self, type("G", (), {"H": None})
+        def get(self, _): return 25 * 30
+    class Small:
+        def __init__(self, *_, **__):
+            self.cameras, self.t, self.step_s, self.graph, self.faults, self.mesh = {"A": Clip("A")}, 0.0, .5, {"A": {}}, {}, type("M", (), {})()
+            self.detector = self.embed = type("L", (), {"load": lambda s: None})()
+            self._place = lambda cam, frame, raw: [{"id": 1, "kind": "vehicle", "box": raw[0][2], "emb": None, "ground": None, "crop": frame[10:90, 10:150]}]
+            self._process = lambda *_: None
+        def step(self): self._process(self.cameras["A"], shown, self._place(self.cameras["A"], shown, [("vehicle", .9, [10, 10, 150, 90])]))
+    monkeypatch.setattr(engine, "Engine", Small)
+    (tmp_path / "cameras.json").write_text("{}")
+    t = F.record(tmp_path / "cameras.json", tmp_path / "check", say=lambda *_: None)
+    assert [round(s[1]) for s in t.info["stills"]] == [5, 15, 25] and t.info["cameras"][0]["vehicles"] == 60
+    stills = [q for q in F.everything(t) if q.get("type") == "missed"]
+    assert [q["boxes"] for q in stills] == [[["vehicle", 10, 10, 150, 90]]] * 3
