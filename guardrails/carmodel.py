@@ -13,6 +13,7 @@ WEIGHTS = Path(__file__).parent.parent / "weights"
 MIN_WIDTH = 80        # px; narrower views were too often wrong to answer from, so they do not vote either
 FULL_WIDTH = 200      # px; views this wide or wider count in full
 KEEP = 40             # widest views kept per track
+GROUPS = 1, 4, 16      # cars looked at together: a graphics card is slow the first time it sees each group size
 BANDS = (80, 150)     # px; each width band has its own thresholds, fitted in eval/carmodel_eval.py
 
 
@@ -79,6 +80,8 @@ class CarModel:
         self.net = SiglipVisionModel.from_pretrained(WEIGHTS / "siglip_base", dtype=self.dtype, use_safetensors=True).to(self.device).eval()
         head = np.load(WEIGHTS / "carmodel.npz", allow_pickle=False)
         self.W, self.b, self.classes, self.cuts = head["W"], head["b"], [str(c) for c in head["classes"]], head["cuts"]
+        for n in GROUPS:
+            self.look([np.zeros((MIN_WIDTH, MIN_WIDTH, 3), np.uint8)] * n)
 
     def vote(self) -> CarVote:
         return CarVote(self.classes, self.cuts)
@@ -88,7 +91,10 @@ class CarModel:
         out, use = [None] * len(crops_bgr), [i for i, c in enumerate(crops_bgr) if min(c.shape[:2]) >= 16 and c.shape[1] >= MIN_WIDTH]
         if not use:
             return out
+        if len(use) > GROUPS[-1]:
+            return self.look(crops_bgr[:use[GROUPS[-1]]]) + self.look(crops_bgr[use[GROUPS[-1]]:])
         x = np.stack([cv2.resize(crops_bgr[i], (224, 224), interpolation=cv2.INTER_CUBIC)[:, :, ::-1] for i in use])
+        x = np.resize(x, (next(g for g in GROUPS if g >= len(use)), *x.shape[1:]))        # filled up with repeats, left out by zip below
         with self.torch.inference_mode():
             x = self.torch.from_numpy(x).to(self.device).permute(0, 3, 1, 2).to(self.dtype) / 127.5 - 1
             r = self.net(pixel_values=x)

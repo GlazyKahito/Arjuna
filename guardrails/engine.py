@@ -439,7 +439,7 @@ class Engine:
         except Exception as e:      # vehicles then go without a look, and are not matched between cameras; people are unaffected
             self._fault("vehicle look model", e)
         try:
-            named = [d for d in cars if d.get("type") in CAR_TYPES] if self.car_models else []
+            named = [d for d in cars if d.get("type") in CAR_TYPES and self.describe([(cam.id, d["id"])])["type"] in CAR_TYPES | {None}] if self.car_models else []
             for d, look in zip(named, self.car_models.look([d["crop"] for d in named]) if named else []):
                 d["look"] = look
         except Exception as e:
@@ -514,6 +514,8 @@ class Engine:
             for key in {self._key(*s) for s in sightings}:
                 total.update(self.votes.get(key, {}).get(field, {}))
             out[field] = max(total, key=total.get) if total else None
+        if self.car_models and out["type"] not in CAR_TYPES:
+            out["model"] = None         # single frames flicker: a bus taken for a car once or twice is still a bus
         return out
 
     def _open(self, cam_id, tid, reason, tr=None):

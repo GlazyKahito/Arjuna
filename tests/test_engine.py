@@ -421,6 +421,17 @@ def test_a_car_is_named_only_when_its_views_agree_and_never_a_bus(tmp_path):
     assert names() == [None, None]
 
 
+def test_a_bus_mistaken_for_a_car_in_one_picture_gets_no_car_name(tmp_path):
+    from guardrails.carmodel import CarLook, CarVote
+    e = typed_engine(tmp_path, *[[("vehicle", .9, CAR[2], name)] for name in ("SUV", "Bus", "Bus", "SUV")])
+    asked = []
+    e.car_models = SimpleNamespace(vote=lambda: CarVote(["Maruti Suzuki|Swift", "Hyundai|i10"], [(.9, .9)] * 3),
+                                   look=lambda crops: asked.append(len(crops)) or [CarLook(np.array([.95, .05]), 300) for _ in crops])
+    run(e, 3)
+    assert e.describe([("A", next(iter(e.cameras["A"].tracks)))]) == {"type": "Bus", "model": None}
+    run(e, 1)
+    assert len(asked) == 1
+
 def test_a_camera_whose_traffic_model_fails_still_sees_people_and_vehicles(tmp_path):
     e = typed_engine(tmp_path, *[FileNotFoundError("uvh26_yolo11s_safe.pt")] * 4, plain=[PERSON, CAR])
     run(e, 4)
