@@ -200,12 +200,15 @@ How to read this:
   on the main measure.
 - It could not raise live alerts as it is: it compares each moment with the average of the whole video, and smooths over
   later frames too.
+- **The official lists overlap.** Eight normal test videos (203, 217, 597, 603, 621, 634, 641 and 894) are the same files as
+  training videos, and a few more look alike. We kept the lists as they are, as papers do. Without the eight our score could be
+  as low as 82.7% (worked out, not run).
 - One test score is on record (`test_scores.jsonl`). Do not tune on the test set: choose on training videos, then add a row here.
 
 How it works: a small network on top of frozen CLIP ViT-B/16 features plus a coarse motion grid, one score per 32 frames. It is told
 only whether a training video contains a crime, not when. It learned from 1,607 of the 1,610 official training videos, and saw at
 most 20 short windows (32 frames) of each, or the whole video if it is shorter than that. `Arrest050`, `Assault017` and `Robbery077` have no features and were left out. Features and
-settings were picked by 5-fold cross-validation on the training videos (97.2% AUC at telling crime videos from normal ones).
+settings were picked by 5-fold cross-validation on the training videos (97.2% AUC at telling crime videos from normal ones, slightly flattered: it is the best of 18 settings).
 A first round of settings was stopped after four runs, also on training videos only. The test score is the average of 15 networks.
 
 | Step | Notes |
