@@ -73,11 +73,33 @@ handoff here, because calibrated cameras share track numbers. On Market-1501, wi
 The Market-1501 figure is from cut-out photos, so the video figure is the one to go by, small as it is. Until there is more, the
 dashboard says "Strong match" (90% or more), "Likely" (50 to 90%) or "Possible", not a percentage it cannot back up.
 
+## Person matching on the official Market-1501 test
+The test everyone reports: 3,368 photos to look up among 19,732, one query at a time, photos of the same person from the same
+camera ignored. `python eval/market_official.py <folder>`:
+
+| Model | Rank-1 | mAP | Rank-1 / mAP after re-ranking |
+|---|---|---|---|
+| In use now (OSNet-AIN, trained on MSMT17 only) | 70.1% | 43.3% | |
+| OSNet-AIN, trained by us on Market-1501 (`train/reid.py`) | 92.7% | 80.6% | 94.5% / 92.5% |
+| @VIT@
+| For comparison, not ours: [PASS](https://github.com/CASIA-IVA-Lab/PASS-reID) ViT-S, the authors' weights scored here | 96.3% | 92.2% | |
+| For comparison, published: [SOLIDER](https://github.com/tinyvision/SOLIDER-REID) Swin-Base | 96.9% | 93.9% | |
+
+- Both of our models were trained on the 751 training people with settings fixed beforehand, and the finished models were scored on
+  the test photos. Both start from weights trained on MSMT17, another labelled set of people, which most published scores do not.
+- Scoring the PASS authors' weights gives their published 96.3% / 92.2%, so the scoring agrees with theirs.
+- Re-ranking (`eval/rerank.py`) uses all the test photos at once. The live system cannot do that, so go by the plain scores.
+- **None of the new models is used by the system yet.** They have only seen one campus, and the mesh's probabilities are fitted to
+  the current model. A better score here does not prove better tracking.
+
 ## Commands
 | Command | Notes |
 |---|---|
 | `python -m pytest -q` | Unit tests. No data, weights or GPU needed. One drives the real page in Chrome, and is skipped without it |
 | `python eval/wildtrack_e2e.py [heldout]` | Detections are cached. Add `--fresh` after changing the detector or look model, `--replay` when only `mesh.py` changed |
+| `python train/reid.py full 3.5e-4 20` | Trains OSNet-AIN on Market-1501. Then `python eval/market_features.py weights/osnet_ain_market.pt data/market_trained` and `python eval/market_official.py data/market_trained` |
+| `python train/reid_vit.py train <PASS MSMT17 weights> 20 <save as>` | Trains the larger model. Carries on if stopped. Then `embed <weights> 256 <folder>` and the official test |
+| `python eval/rerank.py <folder> [f\|m]` | Official test after re-ranking. `m`: photo averaged with its mirror image |
 | `python eval/market_mesh.py mesh 0.9 [human]` | Uses cached look vectors from `eval/market_features.py` |
 | `python eval/dashboard_e2e.py <dir>` | Clicks through the real page in Chrome. Start `server.py` first. Passed 9 of 9 on 2026-12-21 (Windows, Chrome). The system followed by itself in that run, so "Yes" was not pressed there; `tests/test_server.py` covers it |
 | `python eval/handoff_reliability.py` | How far to trust the stated probability. Run `wildtrack_e2e.py` on both clips first |
