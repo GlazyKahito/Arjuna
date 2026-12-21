@@ -53,6 +53,7 @@ It should be run once per change, and each run noted here.
 | 2026-12-21 | 2c81ac6 on Windows | 82.6%; over 11 variations, see above |
 | 2026-12-21 | Fixed mark, first version (mark frozen at once): not kept | 87.2% mean of 11, wrong place 5.2% (before: 89.2% and 4.2%) |
 | 2026-12-21 | Fixed mark, as it is now | 88.7% mean of 11, wrong place 4.3% |
+| 2026-12-21 | Another look model, 2 variations, see "Another person look model". Current model in the same runs: 88.5% | 68.3%; 90.2% with settings fitted on the tuning clip |
 
 ### An unseen test set is still needed
 It must be another place, chosen before anyone looks at a score on it, never used to choose a setting, and run once per
@@ -155,9 +156,26 @@ Pictures a second, all cameras together, on an RTX 3050 Laptop (4 GB) on 2026-12
 | `python eval/market_mesh.py mesh 0.9 [human]` | Uses cached look vectors from `eval/market_features.py` |
 | `python eval/dashboard_e2e.py <dir>` | Clicks through the real page in Chrome. Start `server.py` first. Passed 9 of 9 on 2026-12-21 (Windows, Chrome). The system followed by itself in that run, so "Yes" was not pressed there; `tests/test_server.py` covers it |
 | `python eval/handoff_reliability.py` | How far to trust the stated probability. Run `wildtrack_e2e.py` on both clips first |
+| `python eval/compare_looks.py` | Another person look model in the whole system, on both clips with moved boxes. Steps are in the file |
 | `python eval/uvh26_val.py <weights> <size> <results.json>` | Vehicle types. Images from `python eval/get_uvh26.py 800 0` |
 | `python eval/traffic_tracking.py <detections.pkl> <tune\|heldout\|mixed>` | Vehicle tracking. Videos from `python eval/get_traffic.py` |
 | `python eval/speed.py` | Detector speed on this machine, and what each speed-up costs |
+
+## Another person look model: not switched
+Measured 2026-12-21 with `eval/compare_looks.py` (Windows, RTX 3050). `osnet_ain_market.pt` is our OSNet-AIN trained on the
+Market-1501 training photos. It scores far higher on Market-1501 (92.7% rank-1, against 70.1%), the place it was trained on.
+**Only 2 variations of each clip** (boxes as found, and moved once), so differences of a few points mean nothing here.
+
+| Model, slope and offset | Tuning clip: right / wrong | Second clip: right / wrong | Automatic follows, both clips: judged / wrong |
+|---|---|---|---|
+| Current, 24.9 / -15.85 | 75.2% / 10.3% | 88.5% / 5.5% | 23 / 4 |
+| New, same settings | 67.8% / 19.8% | 68.3% / 25.8% | 46 / 16 |
+| New, 16.68 / -12.01 fitted on the tuning clip | 73.7% / 11.1% | 90.2% / 4.3% | 3 / 0 |
+
+- **Never swap this file in without changing `calibration.json`.** Strangers look more alike to it on this video (median similarity
+  0.66, against 0.56), and with the current settings 59% of stranger pairs count as more likely the same person (now: 16%).
+- Do not fit it with `market_mesh.py`: that gives 51.64 / -35.22, because it was trained on those very photos.
+- Fitted on the clip it does no better than the current model, and it hardly ever dares to follow by itself.
 
 ## Getting data and weights
 | What | How |
