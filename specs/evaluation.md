@@ -172,8 +172,10 @@ Pictures a second, all cameras together, on an RTX 3050 Laptop (4 GB) on 2026-12
 - A smaller picture misses more people, so the default stays at 1600. "Found" counts only people at least 64 pixels tall.
 - A group size the graphics card has not seen before costs about 2.3 s once. People are now looked at in groups of 8, 32 or 64.
   Without that, 4 cameras in a dense crowd at 1280 managed 2 pictures a second, not 13.
-- Looking at standing people twice a second and at everyone else every time gave the same tracking scores on both WILDTRACK
-  clips as looking at everyone every time. Once a second made the second clip worse (4.3% to 6.0% wrong), so it was not used.
+- People who stand clear of everyone else are looked at only every 0.5 s. **What that does to accuracy at the default 5 pictures
+  a second is not measured:** the WILDTRACK test runs at 2 a second, where nobody is skipped. Skipping there, with 1 s, made the
+  second clip worse (4.3% to 6.0% wrong), so 1 s was not used.
+- These speeds were measured before one correction: a new person now gets three looks before any are skipped.
 
 ## UCF-Crime
 A public benchmark for spotting crimes in CCTV video. **This model is not wired into the live system.** The score is the usual one:
