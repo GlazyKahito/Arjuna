@@ -30,11 +30,12 @@ python3.12 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 ```
 
 On Windows, use `.venv\Scripts\python` wherever these files say `.venv/bin/python` or just `python`, and
-set up with (PowerShell; the second line is the PyTorch build for NVIDIA GPUs, skip it without one):
+set up with (PowerShell; the second line is the PyTorch build for NVIDIA GPUs, skip it without one;
+keep its versions the same as in `requirements.txt`, or the third line replaces it with one that cannot use the GPU):
 
 ```powershell
 py -3.12 -m venv .venv
-.venv\Scripts\python -m pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+.venv\Scripts\python -m pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu126
 .venv\Scripts\python -m pip install -r requirements-dev.txt
 ```
 
@@ -56,6 +57,7 @@ Keep the project out of OneDrive and similar synced folders: `.venv/`, `weights/
 | `guardrails/mesh.py` | Cases, camera graph, handoff between cameras. Pure logic, no video |
 | `guardrails/rules.py` | Zone, wrong-way and stopped alerts |
 | `guardrails/incidents.py`, `guardrails/plates.py` | Hit-and-run (off by default, see detection.md) and number plates (**not wired into the engine yet**) |
+| `guardrails/carmodel.py` | Likely brand and model of a car, a hint for the operator (off by default) |
 | `guardrails/calibration.py`, `.json` | Turns similarity into evidence. The engine and the scripts that measure it share this one file |
 | `server.py`, `static/index.html` | Local API and the operator page |
 | `eval/`, `train/`, `tests/` | Benchmarks and dataset fetchers, classifier training, unit tests |

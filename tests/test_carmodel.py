@@ -99,3 +99,15 @@ def test_one_car_never_lands_on_both_sides_of_the_split():
     assert set(sd[200:210]) == set(sd[:10]) and len(set(sd[:10])) == 1
     s = ev.alike(v[sd == "test"], v[sd == "train"])
     assert s.max() < .93 and {"train", "val", "test"} <= set(sd)
+
+
+def test_photo_download_starts_on_a_new_machine(monkeypatch, tmp_path):
+    """It used to stop at once when its folder did not exist yet."""
+    import importlib.util
+    from pathlib import Path
+    monkeypatch.setattr("sys.argv", ["get_commons_cars.py"])
+    spec = importlib.util.spec_from_file_location("get_commons_cars", Path(__file__).parent.parent / "eval/get_commons_cars.py")
+    module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+    monkeypatch.setattr(module, "OUT", tmp_path / "carmodels/commons"); monkeypatch.setattr(module, "CARS", {})
+    module.main()
+    assert (tmp_path / "carmodels/commons/credits.jsonl").exists()

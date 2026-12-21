@@ -31,11 +31,11 @@ JSON file, see `demo/cameras.json`.
 | `cameras[].id`, `lat`, `lon`, `source` | Required. Source is a file next to the config, a stream URL or a device number. `${NAME}` in it is read from the environment |
 | `cameras[].ground_points` | Optional, and the best way to calibrate: at least 4 of `[pixel x, pixel y, lat, lon]` on the ground |
 | `cameras[].homography` | Optional instead: 3x3, image pixels to ground metres, in the frame described below |
-| `cameras[].image_size` | Optional, default 1600: long side given to the detector. Smaller is faster and misses people far away |
-| `cameras[].vehicle_types` | `true` names vehicles by Indian type (auto-rickshaw, two-wheeler, hatchback, tempo-traveller...) with a second model, default off. See [tracking.md](tracking.md) |
+| `cameras[].image_size` | Optional, default 1600: long side given to the detector. Smaller is faster and misses more people: in a dense crowd 960 found 50.6% of them, 1280 found 57.5%. See "Speed" in [evaluation.md](evaluation.md) |
+| `cameras[].vehicle_types` | `true` names vehicles by Indian type (three-wheeler, two-wheeler, hatchback, tempo-traveller...) with a second model, default off. See [tracking.md](tracking.md) |
 | `cameras[].rules` | Optional alert rules, see [detection.md](detection.md) |
-| `fps` | Pictures taken from every camera each second, default 5. More follows fast movement better and costs time; `python eval/speed.py` shows what this machine can do |
-| `car_models` | `true` adds a likely brand and model, such as "Maruti Suzuki Swift?", to cars in cameras with `vehicle_types`. Default off. Needs a graphics card and `weights/carmodel.npz`, which `eval/carmodel_eval.py --save` makes, after `./get_weights.sh car_models` (813 MB). See [evaluation.md](evaluation.md) |
+| `fps` | Pictures taken from every camera each second, default 5. More follows fast movement better and costs time: 4 cameras at 8 are 32 pictures a second. A machine that cannot keep up takes fewer; `python eval/speed.py` shows what this machine can do |
+| `car_models` | `true` adds a likely brand and model, such as "Maruti Suzuki Swift?", to cars in cameras with `vehicle_types`. Default off. Needs a graphics card and `weights/carmodel.npz`, which you make yourself: see [below](#car-brand-and-model) |
 | `neighbours` | Links per camera, default 3 |
 | `max_link_m` | Longest link, default 800 |
 | `links` | `[a, b, metres]`, for when the road is longer than the straight line |
@@ -55,6 +55,24 @@ turn points into a homography yourself, convert each lat/lon with `to_metres` in
 dashboard; smaller mistakes are not noticed. The demo's homographies are in WILDTRACK's own frame, so its map is only a sketch.
 
 Ground calibration is what makes crowds work. Calibrate every camera that can be.
+
+### Car brand and model
+`car_models` needs `weights/carmodel.npz`, which `get_weights.sh` does not download. Without it, or without a graphics card, the
+server does not start. To make it, put `IDD_FGVD.tar.gz` (2.8 GB) from [Zenodo](https://zenodo.org/records/7488960) in
+`data/carmodels/fgvd/` and run, from the repo root:
+
+```sh
+./get_weights.sh car_models                  # 813 MB, in Git Bash on Windows
+python -I eval/get_fgvd_crops.py
+python -I eval/get_commons_cars.py          # photos from Wikimedia Commons
+python eval/carmodel_embed.py fgvd
+python eval/carmodel_embed.py commons
+python eval/carmodel_embed.py text
+python eval/carmodel_eval.py --save
+```
+
+It names only hatchbacks, sedans, SUVs and MUVs, and only when sure enough. How often it is right, and which cars it does not
+know: [evaluation.md](evaluation.md).
 
 ## HTTP API
 | Call | Does |

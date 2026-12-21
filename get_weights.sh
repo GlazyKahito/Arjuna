@@ -1,5 +1,5 @@
 #!/bin/sh
-# Download the model files into weights/ (about 500 MB) and check they are the ones we tested.
+# Download the model files into weights/ (about 500 MB, or 1.3 GB with `./get_weights.sh car_models`) and check they are the ones we tested.
 set -e
 cd "$(dirname "$0")"
 mkdir -p weights/plate_det weights/plate_ocr
@@ -44,6 +44,9 @@ get siglip_base/config.json \
 get siglip_base/model.safetensors \
   2c63cb7d1f2e95ba501893cbb8faeb4ea9a3af295498d35097126228659c2af8 \
   $siglip/model.safetensors
+get siglip_base/tokenizer.json \
+  c6e405cb7c670d56636a9402c81023a55bc6c3c53d89cf02b92f5c5005bfe920 \
+  $siglip/tokenizer.json     # only for eval/carmodel_embed.py text
 fi
 # The person and vehicle type models are published as Python pickles. Keep only their tensors.
 py=.venv/bin/python; [ -x "$py" ] || py=.venv/Scripts/python.exe    # Windows
