@@ -1,5 +1,5 @@
 import sys, collections
-sys.path.insert(0,'/Users/amanpandit/Desktop/Guardrails/train')
+sys.path.insert(0,'train')
 from remotezip import open_zip
 B="https://huggingface.co/datasets/jinmang2/ucf_crime/resolve/main/"
 for n in sys.argv[1:]:

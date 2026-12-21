@@ -1,7 +1,7 @@
 import subprocess, os, urllib.request, urllib.parse, time
 from concurrent.futures import ThreadPoolExecutor
-root="/Users/amanpandit/Desktop/Guardrails/data/crime/raw_rwf"
-files=[l.strip() for l in open("/Users/amanpandit/Desktop/Guardrails/train/rwf_files.txt")]
+root="data/crime/raw_rwf"
+files=[l.strip() for l in open("train/rwf_files.txt")]
 def get(f):
     o=os.path.join(root,f[len("data/"):]); 
     if os.path.exists(o) and os.path.getsize(o)>0: return 1
@@ -14,4 +14,4 @@ def get(f):
     return 0
 with ThreadPoolExecutor(4) as ex: r=list(ex.map(get,files))
 print("ok",sum(r),"of",len(r))
-open("/Users/amanpandit/Desktop/Guardrails/data/crime/dl_done_rwf.txt","w").write("ok %d\n"%sum(r))
+open("data/crime/dl_done_rwf.txt","w").write("ok %d\n"%sum(r))

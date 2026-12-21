@@ -1,7 +1,7 @@
 import sys, os, glob, json, numpy as np
-sys.path.insert(0,'/Users/amanpandit/Desktop/Guardrails/train')
+sys.path.insert(0,'train')
 import feats
-R="/Users/amanpandit/Desktop/Guardrails/data/crime"
+R="data/crime"
 os.makedirs(R+"/feats",exist_ok=True)
 m,d=feats.load_backbone()
 meta=[]

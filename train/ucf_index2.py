@@ -1,5 +1,5 @@
 import sys, json
-sys.path.insert(0,'/Users/amanpandit/Desktop/Guardrails/train')
+sys.path.insert(0,'train')
 from remotezip import open_zip
 B="https://huggingface.co/datasets/jinmang2/ucf_crime/resolve/main/"
 out={}
@@ -7,4 +7,4 @@ for n in ["Anomaly-Videos-Part-2.zip","Anomaly-Videos-Part-3.zip","Anomaly-Video
     z=open_zip(B+n)
     out[n]=[[i.filename,i.file_size,i.compress_type] for i in z.infolist() if not i.is_dir() and i.filename.endswith('.mp4') and '__MACOSX' not in i.filename and '..' not in i.filename]
     print(n,len(out[n]),flush=True)
-json.dump(out,open('/Users/amanpandit/Desktop/Guardrails/data/crime/ucf_index.json','w'))
+json.dump(out,open('data/crime/ucf_index.json','w'))

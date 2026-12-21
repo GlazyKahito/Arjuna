@@ -2,7 +2,7 @@
 import cv2, numpy as np, torch
 FPS = 5.0
 SIZE = 224
-BB = "/Users/amanpandit/Desktop/Guardrails/weights/crime_dinov2_small"
+BB = "weights/crime_dinov2_small"
 MEAN = np.array([0.485, 0.456, 0.406], np.float32); STD = np.array([0.229, 0.224, 0.225], np.float32)
 DIM = 768 + 16
 

@@ -1,9 +1,9 @@
 """Range-fetch selected UCF-Crime videos (raw deflate member via curl), extract features, delete video."""
 import sys, os, json, random, struct, zlib, subprocess, queue, threading, numpy as np
-sys.path.insert(0,'/Users/amanpandit/Desktop/Guardrails/train')
+sys.path.insert(0,'train')
 from remotezip import open_zip
 import feats, cv2
-R="/Users/amanpandit/Desktop/Guardrails/data/crime"
+R="data/crime"
 B="https://huggingface.co/datasets/jinmang2/ucf_crime/resolve/main/"
 SCR=R+"/raw_ucf_tmp"; os.makedirs(SCR,exist_ok=True)
 ix=json.load(open(R+"/ucf_index.json"))
