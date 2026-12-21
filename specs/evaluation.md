@@ -68,6 +68,57 @@ release with the date, commit and score added here. The footage described at the
 - The cameras are in step to about 0.5 s, because the file names give the start only to the second. This has not been measured.
 - 85 s, in daylight. It is one more place, not proof for every place.
 
+## WILDTRACK, official test
+This is the published test, so it can be set beside papers: 7 cameras, the last 40 annotated frames (1800 to 1995, two per second),
+952 labelled positions of 41 people, on a 12 x 36 m area. **It is not the "right place" score at the top of this page.**
+Measured 2026-12-21, Windows, RTX 3050.
+
+| Method | IDF1 | MOTA | MOTP | MODA | ID switches |
+|---|---|---|---|---|---|
+| The live system's detector and tracker (813fdd9) | 49.1 | -88.2 | 78.5 | -97.0 | 21 |
+| Same detector, new joining and tracking | 81.1 | 70.9 | 81.6 | 63.6 | 16 |
+| Fine-tuned detector, same joining and tracking with its own settings | 75.0 | 75.0 | 82.8 | 69.6 | 11 |
+| Published: [EarlyBird](https://github.com/tteepe/EarlyBird) | 92.3 | 89.5 | | | |
+| Published: [TrackTacular](https://github.com/tteepe/TrackTacular) | 95.3 | 91.8 | | | |
+| Published: [MVTrajecter](https://arxiv.org/abs/2509.01157), the best we found | 96.5 | 94.3 | | | |
+
+IDF1 says how well each person keeps one number. MOTA and MODA count mistakes, with and without identity, and fall below 0 when there are more
+mistakes than people. The published scores are copied from tables in papers, not rerun.
+
+- **The live system does not use this.** It needs exact calibration of every camera, and its settings (and the fine-tuned detector) come from this same square.
+- The live tracker finds nearly everyone (28 of 952 missed within 1 m) but reports 2,667 positions for 952. It gives one person several marks and marks spots
+  where nobody is labelled. In the one frame we looked at, that came from hidden feet and from people the dataset leaves unlabelled.
+- What changed: boxes from all cameras are joined on the ground first, using both feet and head height. A spot loses points when
+  a camera that should see somebody there does not. Then one tracker follows the joined spots, by movement only, without looks.
+- Training used 1,129 images from frames 0 to 1595, and settings were chosen on frames 1600 to 1795. The test frames were scored three times: once per row
+  above. The errors of the first row were also studied on them, before the new tracker's settings were chosen.
+- **Validation promised more than the test gave.** Settings were searched on those 40 validation frames, which are also less crowded (16
+  people per frame, the test has 24), so trust only the test column. They were not changed after the test was seen.
+
+| | Validation IDF1 / MOTA | Same, 8 runs with boxes moved by about 1.5 pixels, mean (sd) | Test IDF1 / MOTA |
+|---|---|---|---|
+| Same detector, new joining and tracking | 90.8 / 85.7 | 89.8 (1.4) / 84.2 (1.2) | 81.1 / 70.9 |
+| Fine-tuned detector | 92.2 / 85.4 | 91.1 (1.0) / 84.1 (1.2) | 75.0 / 75.0 |
+
+- The fine-tuned detector makes fewer mistakes (35 false positions against 172) but misses more people (192 against 89), which breaks
+  up tracks. Neither row is clearly better, and with 41 people a few points mean little.
+- Training was stopped after 3 of 6 planned passes for lack of time. The averages the network keeps for normalising (batch norm) came out
+  wrong, cause unknown, so `train/wildtrack_det.py norms` recomputes them from training frames. Without that step the detector misses most people.
+- Same place, same half hour as the training data, as for the published methods. It says nothing about a new place.
+
+```sh
+python eval/wildtrack_official.py fetch                                    # about 3 GB
+python eval/wildtrack_official.py run test out.csv                         # row 1
+python eval/wildtrack_official.py look test boxes.pkl boxes                # row 2
+python eval/wildtrack_tuned.py track boxes.pkl out.csv
+python train/wildtrack_det.py data
+python train/wildtrack_det.py train 6                                      # row 3; ours was stopped after 3
+python train/wildtrack_det.py norms weights/wildtrack_yolo11s.pt weights/wildtrack.pt 84
+python eval/wildtrack_tuned.py detect weights/wildtrack.pt test dets.pkl
+python eval/wildtrack_tuned.py track dets.pkl out.csv trained
+python eval/wildtrack_official.py score test out.csv                       # needs motmetrics 1.4.0 (pip install motmetrics)
+```
+
 ## Is 90% really 90%?
 `python eval/handoff_reliability.py` compares the probability the mesh gave each handoff with how often it was right, on both
 WILDTRACK clips:
