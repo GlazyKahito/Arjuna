@@ -10,7 +10,9 @@ film with streets to test on.
 1. **Streets.** The map is a graph of street points. `Roads(lines, sizes)` takes OpenStreetMap ways. Without sizes, everybody
    may use every street.
 2. **Routes.** From the last camera every street is followed by the shortest way (drivers: the quickest, never on footpaths). Each
-   spot that can be reached is a possible destination, and so gives one route. Near ones are likelier than far ones.
+   spot that can be reached is a possible destination, and so gives one route. Near ones are likelier than far ones. It looks
+   3 usual trip lengths far (bicycle 2.4 km). Where cameras are few (the 60th nearest is more than 2.2 km away) it looks up to
+   twice as far, or the next camera is often beyond the end of every route.
 3. **Direction.** Routes that start in the direction they left in count more. It comes from a witness, or from the last two cameras.
 4. **First camera on the route.** That is where they show up next. A camera misses 15% of the people who pass, so the ones
    behind it get a share too. A camera that is offline is passed over.
@@ -48,9 +50,23 @@ chosen on one half of the people. This is the other half. Earlier trips are alwa
 
 - **The lists got longer to reach 90% for everybody.** Before the random draws, the list held it in 93% on foot (5 cameras), 88% by
   bicycle (16), 94% by car (11) and 97% by bus (15). Bicycles now need about twice as many cameras watched.
-- **With 3 cameras per km² it is not good enough**: the list held the right one in 86% of cases on foot (70 losses), 60% by bicycle,
-  95% by car and 89% by bus. A longer list does not help there: for bicycles the right camera is often not among the ones looked at.
-  It was fitted at 10 per km².
+- **With 3 cameras per km² bicycles are still not good enough.** The routes ended at 2.4 km, and at 3 per km² the next camera was
+  often further: on the tuning people the right one was among the cameras looked at in 89% of bicycle losses. Now it looks up to
+  twice as far where cameras are few, and the weights are learned at 10 and at 3 per km² together. Watch list holds the right camera,
+  held out with earlier trips, tuning first day and with trips together (usual length in brackets):
+
+  | 3 per km² | Tuning people, left out in turn: before | after | Held out: before | after |
+  |---|---|---|---|---|
+  | On foot | 91% (4) | 93% (5) | 86% | **91%** (5) |
+  | Bicycle | 77% (8) | 89% (19) | 60% | **66%** (31; first day 70%) |
+  | Car or taxi | 89% (9) | 96% (18) | 95% | **96%** (11) |
+  | Bus | 88% (7) | 94% (14) | 89% | **93%** (13) |
+
+  On the tuning people, looking further alone gave 84% for bicycles, and learning at 3 per km² too 81%. For the held-out
+  bicycles the right camera is among the ones looked at in only 70% of losses even now (on foot, car, bus 99%), so the list cannot
+  do better than that: 8 people, a few of whom ride further than 4.8 km between cameras. The first 15 did not change (65%), so
+  the gain is cameras that were not looked at before, at the price of longer lists.
+- At 10 per km² (held out, signals collected again): see below.
 - One list in ten is much longer: 12 on foot, 42 to 54 otherwise.
 - This half of the people had been used three times before to test earlier versions, so it is no longer quite unseen. The random
   draws were added after it showed 88% for bicycles; they look only at the tuning people. The versions before

@@ -2,10 +2,10 @@
 
 usage: train_next.py collect <tune|heldout> [cameras per km2]    the signals at every loss, once with earlier trips of others and once
                                                                   without any, as on the first day (journeys: eval/get_journeys.py)
-       train_next.py fit              learns from the tuning people, writes guardrails/next_camera.json, and says how it does on people left out
+       train_next.py fit [cameras per km2 ...]   learns from the tuning people (at 10 and 3 per km2), writes guardrails/next_camera.json, and says how it does on people left out
        train_next.py test <heldout> [cameras per km2]
 """
-import json, random, sys
+import json, os, random, sys
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 import numpy as np
@@ -81,11 +81,12 @@ def show(past, trips, judged, w):
 if __name__ == "__main__":
     what, n = sys.argv[1], sys.argv[3] if len(sys.argv) > 3 else 10
     if what == "collect":
-        with ProcessPoolExecutor(10) as pool: all_ = [x for v in pool.map(collect, [(sys.argv[2], float(n), s, k) for k in ("car", "bus", "person", "bike") for s in (0, 1, 2)]) for x in v]
+        with ProcessPoolExecutor(int(os.environ.get("WORKERS", 10))) as pool: all_ = [x for v in pool.map(collect, [(sys.argv[2], float(n), s, k) for k in ("car", "bus", "person", "bike") for s in (0, 1, 2)]) for x in v]
         u, k, p, t, r, y = zip(*all_)
         np.savez_compressed(file(sys.argv[2], n), user=u, kind=k, past=p, trips=t, rows=np.concatenate(r), right=np.concatenate(y), sizes=[len(x) for x in r]); print(len(u), "rows of signals")
     elif what == "fit":
-        user, kind, past, trips, rows, right = load("tune", 10); mode = np.array([MODE[k] for k in kind]); pick = lambda v, sel: [v[i] for i in np.flatnonzero(sel)]
+        got = [load("tune", n) for n in (sys.argv[2:] or ("10", "3"))]          # the tuning people, among dense and sparse cameras
+        user, kind, past, trips = (np.concatenate([g[i] for g in got]) for i in range(4)); rows, right = [r for g in got for r in g[4]], [y for g in got for y in g[5]]; mode = np.array([MODE[k] for k in kind]); pick = lambda v, sel: [v[i] for i in np.flatnonzero(sel)]
         made, judged = {}, [None] * len(user); fold = {u: i % 5 for i, u in enumerate(np.random.default_rng(0).permutation(np.unique(user)))}; fold = np.array([fold[u] for u in user])
         for m in dict.fromkeys(MODE.values()):
             made[m] = fit(pick(rows, mode == m), pick(right, mode == m))
