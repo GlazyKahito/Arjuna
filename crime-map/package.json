@@ -13,6 +13,7 @@
     "demo": "node scripts/demo.mjs"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
     "@tailwindcss/postcss": "^4.3.5",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

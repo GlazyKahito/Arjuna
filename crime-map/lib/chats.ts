@@ -1,3 +1,4 @@
+import { keyHeaders } from "./api-key.ts";
 import type { Message } from "./chat.ts";
 
 /* Past chats, kept in this browser. They live outside the pages, so an answer goes on arriving while another page is open. */
@@ -74,7 +75,7 @@ async function reply(id: string) {
   const show = () => change(id, (c) => ({ ...c, turns: [...asked, { role: "assistant", text, ...(error ? { error } : {}) }] }));
   try {
     const messages = asked.filter((t) => t.text).map(({ role, text, open }) => ({ role, text, open }));
-    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ messages }), signal: control.signal });
+    const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json", ...keyHeaders() }, body: JSON.stringify({ messages }), signal: control.signal });
     if (!r.ok || !r.body) throw new Error((await r.json().catch(() => null))?.error ?? "The dashboard did not respond.");
     let rest = "";
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
