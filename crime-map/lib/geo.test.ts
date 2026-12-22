@@ -56,7 +56,8 @@ test("the sample is labelled, repeatable, on named streets and inside Vidyavihar
   const slack = 0.003; // A stretch that starts inside can end a little way out.
   for (const i of sample.incidents) {
     assert.match(i.caseNumber, /^SAMPLE-/);
-    assert.ok(locator.locate({ lng: i.lng!, lat: i.lat! }).street, i.id);
+    // On a named street, or a named place such as a campus ground.
+    assert.ok(locator.locate({ lng: i.lng!, lat: i.lat! }).street || (i as { street?: string }).street, i.id);
     assert.ok(i.lng! > west - slack && i.lng! < east + slack && i.lat! > south - slack && i.lat! < north + slack, i.id);
   }
 });

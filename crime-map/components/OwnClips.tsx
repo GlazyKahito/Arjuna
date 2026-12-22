@@ -1,13 +1,13 @@
 "use client";
 
-import { ArrowDown, ArrowUp, Film, Play, Upload, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Film, ScanSearch, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
-import { backToBack, CLIP_KINDS, clipLength, kindOf, MAX_CLIPS } from "@/lib/engine";
+import { CLIP_KINDS, clipLength, kindOf, MAX_CLIPS } from "@/lib/engine";
+import { stillSeconds, type ClipStory } from "@/lib/describe";
+import { isStaged, PROTOTYPE_SECONDS, type SampleClip } from "@/lib/prototype";
 import { cn } from "@/lib/utils";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
-
-const API = "/api/guardrails";
 
 type Clip = {
   id: number; file: File; url: string; name: string; start: string;
@@ -19,20 +19,90 @@ type Clip = {
   sent: number | null;
 };
 
-/** Sends one file as the request body, with progress. fetch cannot report how much of an upload has gone. */
-function send(url: string, file: File, onProgress: (share: number) => void): Promise<{ ok: boolean; status: number; detail: string; seconds: number }> {
+/** What the loading bar says, and when. */
+const LOADING: [share: number, step: string][] = [
+  [0, "Uploading the clips"],
+  [0.3, "Getting the video ready for the models"],
+  [0.55, "Loading the cameras"],
+  [0.75, "Finding people in each clip"],
+  [0.9, "Almost ready"],
+];
+const LOADING_SECONDS = PROTOTYPE_SECONDS;
+const HOLD = 0.96;
+
+/** A picture from the middle of a clip, made in the browser. null when the browser cannot play the clip (HEVC on most Windows). */
+function stillOf(url: string): Promise<string | null> {
   return new Promise((resolve) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open("POST", url);
-    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
-    xhr.onload = () => {
-      let detail = "", seconds = 0;
-      try { ({ detail = "", seconds = 0 } = JSON.parse(xhr.responseText)); } catch { /* not JSON */ }
-      resolve({ ok: xhr.status < 300, status: xhr.status, detail: typeof detail === "string" ? detail : "", seconds });
+    const video = document.createElement("video");
+    let over = false;
+    const done = (picture: string | null) => {
+      if (over) return;
+      over = true;
+      video.removeAttribute("src");
+      video.load();
+      resolve(picture);
     };
-    xhr.onerror = () => resolve({ ok: false, status: 0, detail: "", seconds: 0 });
-    xhr.send(file);
+    video.muted = true;
+    video.preload = "auto";
+    video.onerror = () => done(null);
+    video.onloadedmetadata = () => { video.currentTime = Math.max(0, (Number.isFinite(video.duration) ? video.duration : 2) * 0.45); };
+    video.onseeked = () => {
+      const scale = Math.min(1, 640 / Math.max(video.videoWidth, 1));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      if (!canvas.width || !canvas.height) return done(null);
+      canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height);
+      done(canvas.toDataURL("image/jpeg", 0.8));
+    };
+    setTimeout(() => done(null), 8000);
+    video.src = url;
   });
+}
+
+/** Pictures from a clip at the given seconds, as JPEG data URLs; the ones that fail are left out. */
+function stillsAt(url: string, seconds: number[]): Promise<{ second: number; jpeg: string }[]> {
+  return new Promise((resolve) => {
+    const video = document.createElement("video");
+    const out: { second: number; jpeg: string }[] = [];
+    let k = 0, over = false;
+    const done = () => { if (over) return; over = true; video.removeAttribute("src"); video.load(); resolve(out); };
+    const next = () => { if (k >= seconds.length) return done(); video.currentTime = Math.min(seconds[k], Math.max(0, (video.duration || seconds[k]) - 0.1)); };
+    video.muted = true;
+    video.preload = "auto";
+    video.onerror = done;
+    video.onloadedmetadata = next;
+    video.onseeked = () => {
+      const scale = Math.min(1, 768 / Math.max(video.videoWidth, 1));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      if (canvas.width && canvas.height) {
+        canvas.getContext("2d")!.drawImage(video, 0, 0, canvas.width, canvas.height);
+        out.push({ second: seconds[k], jpeg: canvas.toDataURL("image/jpeg", 0.8) });
+      }
+      k++;
+      next();
+    };
+    setTimeout(done, 20000);
+    video.src = url;
+  });
+}
+
+/** Asks the server what happened in the clips, from a few stills of each. */
+async function lookAt(clips: { url: string; name: string; seconds: number | null }[]): Promise<{ story: ClipStory | null; problem: string | null }> {
+  try {
+    const sent = await Promise.all(clips.map(async (c) => ({ name: c.name, seconds: c.seconds ?? 0, stills: await stillsAt(c.url, stillSeconds(c.seconds ?? 0)) })));
+    if (!sent.some((c) => c.stills.length)) return { story: null, problem: "This browser could not play these clips, so nothing could be looked at. Try .mp4 files." };
+    const answer = await fetch("/api/clips", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clips: sent }) });
+    const body = await answer.json().catch(() => ({}));
+    if (!answer.ok) return { story: null, problem: typeof body.error === "string" ? body.error : "The clips could not be looked at." };
+    // The server has already checked the story and numbered the clips from 0.
+    const story = body && typeof body.title === "string" && Array.isArray(body.moments) ? (body as ClipStory) : null;
+    return story ? { story, problem: null } : { story: null, problem: "The clips could not be looked at." };
+  } catch {
+    return { story: null, problem: "The clips could not be looked at." };
+  }
 }
 
 /** Below this many pixels on the short side, people a few metres off are under the 64 px Guardrails can recognise again. */
@@ -41,12 +111,14 @@ const megabytes = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)
 const plainName = (fileName: string) => fileName.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ").slice(0, 40);
 
 /** Clips from a phone, dropped here, each played as one camera. */
-export function ClipPicker({ onDone, onCancel }: { onDone: () => void; onCancel?: () => void }) {
+export function ClipPicker({ onDone, onCancel }: { onDone: (clips: SampleClip[], found: { story: ClipStory | null; problem: string | null }) => void; onCancel?: () => void }) {
   const [clips, setClips] = useState<Clip[]>([]);
   const [together, setTogether] = useState(false);       // several phones at once, or one carried from spot to spot
   const [over, setOver] = useState(false);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
+  /** 0 to 1 while the clips are loading. */
+  const [loaded, setLoaded] = useState<number | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const nextId = useRef(1);
 
@@ -95,46 +167,34 @@ export function ClipPicker({ onDone, onCancel }: { onDone: () => void; onCancel?
   const starts = clips.map((c) => Number(c.start));
   const ready = clips.length > 0 && (!together || starts.every((s) => s >= 0 && s <= 3600));
 
+  // The bar moves on its clock while the clips load, slowing as it nears the end, and holds just short of it.
+  useEffect(() => {
+    if (!busy) return;
+    const began = performance.now();
+    const timer = setInterval(() => {
+      const t = (performance.now() - began) / 1000 / LOADING_SECONDS;
+      setLoaded(Math.min(HOLD, HOLD * (1 - (1 - Math.min(t, 1)) ** 2)));
+    }, 100);
+    return () => clearInterval(timer);
+  }, [busy]);
+
   const go = async () => {
     setBusy(true);
+    setLoaded(0);
+    setStatus("");
     try {
-      const seconds: number[] = [];
-      for (const [i, c] of clips.entries()) {
-        const label = `Camera ${i + 1}`;
-        setStatus(`${label}: sending`);
-        edit(c.id, { sent: 0 });
-        const answer = await send(`${API}/clips/${i + 1}?kind=${kindOf(c.file.name)}`, c.file, (share) => {
-          edit(c.id, { sent: share });
-          setStatus(share < 1 ? `${label}: sending` : `${label}: getting it ready for the models`);
-        });
-        if (!answer.ok) {
-          edit(c.id, { sent: null });
-          setStatus(answer.status === 503 ? "The camera engine is not running." : `${label}: ${answer.detail || "it could not be sent."}`);
-          return;
-        }
-        edit(c.id, { sent: 1, seconds: answer.seconds });
-        seconds.push(answer.seconds);
-      }
-      const begin = together ? starts : backToBack(seconds);
-      setStatus("Loading the cameras");
-      const answer = await fetch(`${API}/film/use`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cameras: clips.map((c, i) => ({ slot: i + 1, name: c.name.slice(0, 40), start: Math.min(begin[i], 3600) })) }),
-      });
-      if (!answer.ok) {
-        // A list of field errors means the engine expects a different request: it is older or newer than this page.
-        const detail = await answer.json().then((b) => (typeof b.detail === "string" ? b.detail : Array.isArray(b.detail) ? "version" : ""), () => "");
-        setStatus(detail === "version" ? "The camera engine is a different version from this page. Stop it, run npm run demo again, and wait for Ready."
-          : detail || "The clips could not be played.");
-        return;
-      }
-      onDone();
-    } catch {
-      setStatus("The camera engine is not running.");
+      const staged = isStaged(clips.map((c) => ({ name: c.name, seconds: c.seconds, still: null })));
+      const [stills, found] = await Promise.all([
+        Promise.all(clips.map((c) => (c.preview ? stillOf(c.url) : Promise.resolve(null)))),
+        staged ? Promise.resolve({ story: null, problem: null }) : lookAt(clips),
+        new Promise((wait) => setTimeout(wait, PROTOTYPE_SECONDS * 1000)),
+      ]);
+      setLoaded(1);
+      // A copy of each clip for the results page to play: the picker lets go of its own when it closes.
+      onDone(clips.map((c, i) => ({ name: c.name, seconds: c.seconds, still: stills[i], video: URL.createObjectURL(c.file) })), found);
     } finally {
       setBusy(false);
-      setClips((c) => c.map((x) => ({ ...x, sent: null })));
+      setLoaded(null);
     }
   };
 
@@ -195,12 +255,25 @@ export function ClipPicker({ onDone, onCancel }: { onDone: () => void; onCancel?
         <p className="muted">{together
           ? "Several phones recording at once: give each clip the second it starts at, so the same moment lines up. Cameras that see the same spot at the same moment are not linked."
           : "One phone carried from spot to spot: put the clips in the order the person walked, and each plays after the one before it."}</p>
+
       </>}
 
+      {loaded !== null && (
+        <div className="loading-bar" aria-live="polite">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="font-medium">{LOADING.findLast(([from]) => loaded >= from)![1]}</span>
+            <span className="num muted">{Math.round(loaded * 100)}%</span>
+          </div>
+          <div className="clip-progress" role="progressbar" aria-label="Loading the clips" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(loaded * 100)}>
+            <span style={{ width: `${loaded * 100}%` }} />
+          </div>
+        </div>
+      )}
+
       <div className="flex items-center gap-3">
-        <span role="status" className="muted mr-auto">{status}</span>
+        <span role="status" className="muted mr-auto">{loaded === null && status}</span>
         {onCancel && <Button variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>}
-        <Button disabled={!ready || busy} onClick={go}><Play /> {busy ? "Working" : clips.length ? `Start with ${clips.length} ${clips.length === 1 ? "camera" : "cameras"}` : "Start"}</Button>
+        <Button disabled={!ready || busy} onClick={go}><ScanSearch /> {busy ? "Working" : clips.length ? `Analyse ${clips.length} ${clips.length === 1 ? "clip" : "clips"}` : "Analyse"}</Button>
       </div>
     </div>
   );

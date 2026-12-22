@@ -19,15 +19,17 @@ export type Shot = { step: number; title: string; detail: string; street: string
 const AWAY = new Set(["move", "call", "changed", "detained"]);
 
 export function shotsOf(incident: Incident, track: Track): Shot[] {
-  const leaves = track.events.findIndex((e) => e.camera || (e.still && AWAY.has(e.still.shot)));
+  // Sightings on the way are "move" shots; the staged case's camera steps are "take" shots with video of their own.
+  const leaves = track.events.findIndex((e) => e.still && AWAY.has(e.still.shot));
   const scene = leaves < 0 ? track.events.length : leaves;
   return track.events.flatMap((e, step): Shot[] => {
     const clock = clockAt(incident.time, e.minute);
     const about = { step, title: e.title, detail: e.detail, street: e.street, clock, from: e.camera ?? e.still?.source ?? "Camera" };
     if (e.image) return [{ ...about, source: e.image }];
     if (!e.still) return [];
-    const part: Part = e.still.shot === "detained" ? { detained: true } : step < scene ? { scene: step, of: scene } : { after: step - scene };
-    return [{ ...about, source: { key: incident.id, offence: incident.offence, part } }];
+    // Video only where it shows what the step says: the crime at the scene, and the arrest. Steps on the way have none.
+    const part: Part | null = e.still.shot === "detained" ? { detained: true } : step < scene ? { scene: step, of: scene } : null;
+    return part ? [{ ...about, source: { key: incident.id, offence: incident.offence, part } }] : [];
   });
 }
 

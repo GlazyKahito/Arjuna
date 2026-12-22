@@ -25,7 +25,7 @@ export type FilterState = Record<Field, string> & {
 };
 export const START: FilterState = { days: 90, latest: 0, groups: GROUPS.map((g) => g.id), offence: "", station: "", street: "", area: "", detected: "", stage: "", hours: null, weekdays: [] };
 /** What the map opens on: a handful of the newest, so the first screen is readable. Questions still search every day kept. */
-export const FIRST: FilterState = { ...START, latest: 6 };
+export const FIRST: FilterState = { ...START, latest: 1 };
 
 /** The newest `count` incidents, newest first. */
 export const newest = <T extends { date: string; time: string | null }>(list: T[], count: number) =>

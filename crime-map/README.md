@@ -18,7 +18,7 @@ npm run demo       # start the engine for the camera demo
 
 ## What it does
 
-- **Side panel:** on the left of every page, with links to the Crime map, Camera demo and Next camera. On the Crime map it also lists
+- **Side panel:** on the left of every page, with links to the Crime map and Camera demo. On the Crime map it also lists
   the latest suspects at large and your past questions, which are not saved. On a narrow screen, the button at the top opens it.
 - **Chat:** "New chat" in the side panel. Ask in your own words and ask follow-ups. Past chats are listed in the side panel of every page,
   where they can be opened, renamed, deleted and, once there are eight, searched. See [Chat](#chat).
@@ -65,14 +65,25 @@ If it is installed somewhere unusual, set `CLAUDE_PATH` to the program.
 ## Camera demo
 
 Press **Camera demo** in the side panel, then drop 1 to 4 video clips on it, straight from a phone. Each clip is one
-camera. [Guardrails](https://github.com/npmiaman/guardrails) finds the people and vehicles in them and follows somebody
-from one camera to the next while you watch. Run `npm run demo` in a second terminal first, and wait for "Ready".
+camera. The models look through all of them and write a report: who the person of interest is, what they wore, and every
+camera that saw them, with a picture from each. Run `npm run demo` in a second terminal first, and wait for "Ready".
 
 1. Drop the clips, or press **Choose files**. Put them in the order people walk past; the arrows change it. Name each camera.
-2. **Filmed: one after another** is for one phone carried from spot to spot: each clip plays after the one before it.
-   **At the same time** is for several phones recording at once: give each clip the second it starts at.
-3. Press **Start**, click somebody inside a green box, then press **Play**. When another camera sees them, it follows them,
-   or asks whether it is the same person.
+2. **Filmed: one after another** is for one phone carried from spot to spot. **At the same time** is for several phones
+   recording at once: give each clip the second it starts at.
+3. Press **Analyse**. The models pick the person themselves: whoever is on the clip the crime model rates most like a crime. About a minute for three short clips. **New clips** starts again.
+
+How the report is worked out (`demo/analysis.py`), all on this computer:
+- **YOLO11s and OSNet-AIN** find everyone and match them between cameras, as in Guardrails. A sighting counts as the same
+  person only when the matcher is at least 90% sure, its own bar for following someone without asking.
+- **The UCF-Crime model** (Guardrails' `train/`, 83.3% AUC on the benchmark) gives each clip one score. It picks the clip,
+  not the moment, the offence or the person. Its score moves with the video's encoding; the ranking is what counts.
+  Ordinary test videos all scored 0.00.
+- **SigLIP** compares a description, if given, with each person, and reads clothing colours from the pictures.
+- The offence is never worked out by a model: it is shown only if typed in. Being on the flagged clip says that someone was
+  there, not what they did.
+- The model files come from the Guardrails folder set in `GUARDRAILS_WEIGHTS` (default `C:/dev/guardrails`). Without
+  them the report leaves that part out.
 
 - **No walking time to enter.** Where the clips were filmed is not known, so the engine does not expect any particular
   time between cameras (Guardrails' rule for cameras without a map distance). The match rests on how the person looks.
@@ -86,22 +97,10 @@ from one camera to the next while you watch. Run `npm run demo` in a second term
 - **Models:** YOLO11s finds people and vehicles, OSNet-AIN and a SigLIP2 vehicle model compare them. All three are published models.
   The tracking and the matching between cameras are Guardrails' own. Our own trained person model, 95.7% on the Market-1501
   benchmark, is not used: it has not been tested on video.
-- **This computer only.** The engine has no login. The dashboard passes on only what this page and Next camera need (`lib/engine.ts`), and
+- **This computer only.** The engine has no login. The dashboard passes on only what this page needs (`lib/engine.ts`), and
   only for this computer. `npm run dev` itself can be reached from your network, so stop the engine after a demo.
 - **Needs** the Guardrails folder and its Python, on a computer with an NVIDIA card. `scripts/demo.mjs` has the
   paths. Set `GUARDRAILS_DIR` or `GUARDRAILS_PYTHON` to change them.
-
-## Next camera
-
-Says which cameras to watch after somebody was lost, and when. It also needs `npm run demo`. Click the camera that saw them last.
-
-- **Learning:** "This trip was real, learn from it" keeps the cameras, the seconds, the direction and the way of travelling in
-  `demo/trips.json`. No names, dates or pictures. Press it for real trips only. Delete the file and restart the engine to forget them.
-- **Witness words:** "Fill in with Claude" sends the typed sentence to Anthropic through the `claude` program on this computer, which
-  must be logged in. Nothing else is sent. Check what it filled in. It uses your Claude plan.
-- **How good:** on real journeys in Beijing, with earlier trips to learn from, the watch list held the right camera in 93% of cases
-  on foot (usually 5 cameras long), 88% by bicycle (16) and 94% by car (11). On the first day, without trips, the lists are longer.
-  With few cameras in an area it is less sure: 86% on foot, 58% by bicycle, 94% by car.
 
 ## Using real records
 
@@ -121,7 +120,7 @@ real road; connect a tracking feed in `components/TrackPlayer.tsx` to replace it
 
 `lib/groups.ts` decides which offences count as against people, property or other. `lib/config.ts` holds the
 neighbourhood, colours and base map address. `lib/basemap.ts` turns the base map black and white.
-`public/geo/vidyavihar.json` holds the roads and landmarks used for routes, the question box and Next camera.
+`public/geo/vidyavihar.json` holds the roads and landmarks used for routes and the question box.
 
 ## Cameras
 
@@ -132,7 +131,7 @@ neighbourhood, colours and base map address. `lib/basemap.ts` turns the base map
   Most of those 20 are around Lokmanya Tilak Terminus and three are at the Ghatkopar end; central Vidyavihar has none
   mapped. The list is incomplete, and does not say whether a camera works. No official police list is public.
 - **Placeholder cameras** are invented, one every few streets, only in Vidyavihar. The Crime map
-  draws them white, and shows most of them only when you zoom in. The Next camera map does not tell the two kinds apart.
+  draws them white, and shows most of them only when you zoom in.
   Their directions and online status are invented too. Replace them with the police list, using the same fields.
 
 ## Footage

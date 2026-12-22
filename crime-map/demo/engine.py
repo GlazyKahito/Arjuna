@@ -1,13 +1,12 @@
 """Runs Guardrails on clips uploaded on the dashboard's camera demo, each clip one camera. Started by `npm run demo`.
 
-The real models and tracker, unchanged. This only adds uploading, play, pause and start over, because Guardrails
-itself plays a recording once and stops. It starts with no film: the page asks for clips. It listens on this
+The real models and tracker, unchanged. This adds uploading, an analysis of the clips (demo/analysis.py), and play, pause and
+start over, because Guardrails itself plays a recording once and stops. It starts with no film: the page asks for clips. It listens on this
 computer only: there is no login.
 usage: python demo/engine.py <guardrails folder> [port]
 """
 import json
 import math
-import os
 import re
 import secrets
 import shutil
@@ -23,19 +22,20 @@ root, port = sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 8010
 sys.path.insert(0, root)
 import cv2
 import uvicorn
-from fastapi import Body, HTTPException, Request
+from fastapi import Body, HTTPException, Request, Response
 from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel, Field
 from guardrails.engine import Engine
 from guardrails.mesh import Transit
-from guardrails.predict import MODES, Past, Roads, expect
 from guardrails.vision import Detector, Embedder
-from guardrails.witness import understand
 from server import make_app
+
+import analysis
 
 
 # Everything that uses the graphics card runs on this one thread. Each new thread costs it several seconds to get going.
-worker = ThreadPoolExecutor(1)
+# The analysis of new clips has a thread of its own, as the film holds this one; the film waits, paused, while it runs.
+worker, analyser = ThreadPoolExecutor(1), ThreadPoolExecutor(1)
 
 # Clips people upload. Outside the OneDrive folder, because films are large. Each upload gets a folder of its own:
 # Windows will not delete a film that is still open, so the old one is removed only once it has stopped.
@@ -44,7 +44,7 @@ CLIPS = Path(tempfile.gettempdir()) / "guardrails-demo-clips" / str(port)
 MAX_CLIPS, MAX_BYTES = 4, 4 * 2 ** 30           # more cameras than this is too slow on a laptop graphics card
 KINDS = {"mp4", "mov", "m4v", "avi", "mkv", "webm"}
 FFMPEG = shutil.which("ffmpeg")
-# What operators did outside a film: trips taught to Next camera, witness words sent, clips uploaded. A film keeps its
+# What operators did outside a film: clips uploaded. A film keeps its
 # own audit.log beside its clips.
 AUDIT = Path(__file__).parent / "audit.log"
 
@@ -118,6 +118,7 @@ class Film(Engine):
         for kind in self.transit:                   # in place: the mesh holds this same table
             self.transit[kind] = Unmapped(self.graph, self.graph, kind)
         self.offences = {}                          # case -> what the operator says they did
+        self.auto = None                            # {cam, t, x, y, offence}: the analysis's suspect, marked when they appear
         for cam in self.cameras.values():
             cam.picture = drawn(cam, self.offences)
         self.go = threading.Event()
@@ -131,6 +132,12 @@ class Film(Engine):
         self.go.wait()
         if not self.stopping.is_set():
             super().step()
+            a = self.auto
+            if a and self.t >= a["t"] - 1e-6:       # the same frames as in the analysis, so the same box is there
+                self.auto = None
+                case = self.mark(a["cam"], a["x"], a["y"], reason="fits the victim's description")
+                if case and a.get("offence"):
+                    self.offences[case.id] = a["offence"]
 
     def stop(self):
         self.stopping.set(), self.go.set()
@@ -163,6 +170,7 @@ class Stage:
         self.film, self.config, self.names = NoFilm(), None, {}
         self.pending = None                                         # folder that clips are being uploaded to
         self.change = threading.Lock()
+        self.analysis, self.files, self.mark = None, {}, None        # of the clips in use: progress and report, pictures, suspect
 
     def __getattr__(self, name):
         return getattr(self.film, name)
@@ -171,7 +179,7 @@ class Stage:
         f = self.film
         film = None if self.config is None else {"playing": f.go.is_set() and not f.ended.done(), "done": f.ended.done(),
                                                   "length": round(f.length, 1), "names": self.names, "offences": f.offences}
-        out = {**f.state(), "film": film}
+        out = {**f.state(), "film": film, "analysis": self.analysis}
         for c in out["cameras"]:            # what each camera sees right now, for its caption
             cam = f.cameras.get(c["id"])
             kinds = [cam.tracks.get(tid, {}).get("kind") for tid in list(cam.boxes)] if cam else []
@@ -189,6 +197,9 @@ class Stage:
             old.stop()
             try:
                 self.film = play(config)
+                if config != self.config:
+                    self.analysis, self.files, self.mark = None, {}, None
+                self.film.auto = dict(self.mark) if self.mark else None
                 self.config, self.names = config, names
             except Exception:
                 self.film = play(self.config) if self.config else NoFilm()
@@ -200,6 +211,28 @@ class Stage:
             for folder in CLIPS.glob("*"):
                 if folder not in keep:
                     shutil.rmtree(folder, ignore_errors=True)
+
+
+    def analyse(self, offence, description):
+        """Look through the clips in use for the person described, in the background. The page shows the progress."""
+        run = {"status": "running", "step": "Starting", "share": 0, "report": None, "error": None}
+        self.analysis, config, names = run, self.config, dict(self.names)
+
+        def job():
+            try:
+                report, files, mark = analysis.analyse(config, models, yolo, names, offence, description, lambda g, kind: Unmapped(g, g, kind),
+                                                       lambda step, share: run.update(step=step, share=round(share, 2)))
+                with self.change:
+                    if self.analysis is not run:        # other clips since
+                        return
+                    if mark:
+                        mark["offence"] = offence
+                    self.files, self.mark = files, mark
+                    self.film.auto = dict(mark) if mark else None
+                    run.update(status="done", report=report)
+            except Exception as e:
+                run.update(status="failed", error=f"{type(e).__name__}: {e}"[:300])
+        analyser.submit(job)
 
 
 class Clip(BaseModel):
@@ -255,94 +288,12 @@ def clip_config(folder, clips):
     return path
 
 
-class Town:
-    """The dashboard's own streets and cameras, for "where will they show up again?". Nothing to do with the film."""
-
-    def __init__(self, folder=Path(__file__).parent.parent / "public" / "geo"):
-        read = lambda name: json.loads((folder / name).read_text(encoding="utf-8"))
-        self.roads = Roads(read("vidyavihar.json")["roads"])
-        cameras = [c for c in read("cameras.json") if self.roads.nearest((c["lat"], c["lng"])) is not None]
-        self.cameras = {c["id"]: (c["lat"], c["lng"]) for c in cameras}
-        self.offline = {c["id"] for c in cameras if c.get("online") is False}
-        self.places = {name if kind in name else f"{name} {kind}": (lat, lon) for name, kind, lon, lat in read("vidyavihar.json")["landmarks"]}
-        # trips an operator confirmed: way of travelling, from, to, seconds, direction, camera before. No names, dates or pictures.
-        self.file, self.change = Path(__file__).parent / "trips.json", threading.Lock()
-        self.trips = json.loads(self.file.read_text(encoding="utf-8")) if self.file.exists() else []
-        self.past = Past(self.trips)
-
-    def remember(self, trips):
-        with self.change:
-            self.trips += trips
-            new = self.file.with_suffix(".new")
-            new.write_text(json.dumps(self.trips), encoding="utf-8")
-            os.replace(new, self.file)
-            self.past = Past(self.trips)
-
-
-town = Town()
 shutil.rmtree(CLIPS, ignore_errors=True)        # clips from an earlier run
 models = worker.submit(load_models).result()    # now, so that the first clips start quickly
+yolo = str(Path(root) / "weights" / "yolo11s.pt")
+analyser.submit(analysis.preload, yolo)         # SigLIP and the crime model, while nobody is waiting
 stage = Stage()
 app = make_app(stage)
-
-
-@app.get("/next")
-def next_cameras(seen: str, waited: float = 0, mode: str = "walk", heading: float | None = None):
-    """seen: camera@seconds,camera@seconds, oldest first. waited: seconds since the last one."""
-    try:
-        trail = [(c, float(t)) for c, t in (s.split("@") for s in seen.split(",")[-20:])]
-    except ValueError:
-        raise HTTPException(422, "seen must be camera@seconds,...")
-    numbers = [waited, *(t for _, t in trail), *([heading] if heading is not None else [])]
-    if mode not in MODES or any(c not in town.cameras for c, _ in trail) or not all(math.isfinite(n) and 0 <= n <= 1e6 for n in numbers):
-        raise HTTPException(422, "unknown camera, way of travelling or time")
-    if any(b < a for (_, a), (_, b) in zip(trail, trail[1:])):
-        raise HTTPException(422, "sightings must be in order")
-    r = expect(town.roads, town.cameras, trail, waited, mode, heading, town.offline, past=town.past)
-    if r is None:
-        raise HTTPException(404, "no streets there")
-    area, total = [], 0.0       # the smallest patch of street that holds 80%
-    for lat, lon, w in r["area"]:
-        if total >= .8 or len(area) >= 3000:
-            break
-        area.append([round(lon, 5), round(lat, 5), round(w, 6)])
-        total += w
-    return {**r, "cameras": [{**c, "p": round(c["p"], 5)} for c in r["cameras"][:max(6, min(r["watch"], 40))]], "area": area,
-            "trail": [[[round(x, 5), round(y, 5)] for y, x in way] for way in r["trail"]]}
-
-
-@app.post("/next/learn")
-def learn(mode: str = Body(), legs: list[tuple[str, str, float, float | None]] = Body(min_length=1, max_length=20)):
-    """An operator says that this trip was real. legs: [from, to, seconds, compass degrees they left in or null]."""
-    good = lambda a, b, s, h: a in town.cameras and b in town.cameras and 0 < s <= 7200 and (h is None or 0 <= h < 360)
-    if mode not in MODES or not all(good(*leg) for leg in legs):
-        raise HTTPException(422, "unknown camera, way of travelling, time or direction")
-    audit(event="remember_trip", mode=mode, legs=legs)
-    town.remember([[mode, *leg, legs[i - 1][0] if i else None] for i, leg in enumerate(legs)])     # and the camera before
-    return {"trips": len(town.trips)}
-
-
-one_at_a_time = threading.Lock()
-
-
-@app.post("/witness")
-def witness(text: str = Body(max_length=600), near: str = Body()):
-    """What a witness said -> fields for the operator to check. Sends the words, and only those, to Claude."""
-    if near not in town.cameras:
-        raise HTTPException(422, "unknown camera")
-    if not one_at_a_time.acquire(blocking=False):
-        raise HTTPException(429, "still busy with the last one")
-    try:
-        audit(event="witness_words_sent", to="Claude", characters=len(text))     # not the words
-        return understand(text, town.places, town.cameras[near])
-    except ValueError as e:
-        raise HTTPException(422, str(e))
-    except (RuntimeError, OSError) as e:
-        raise HTTPException(502, str(e))
-    except subprocess.TimeoutExpired:
-        raise HTTPException(504, "Claude took too long")
-    finally:
-        one_at_a_time.release()
 
 
 @app.post("/clips/{slot}")
@@ -390,8 +341,9 @@ def offence(case_id: int, text: str = Body(max_length=60, embed=True)):
 
 
 @app.post("/film/use")
-def use_clips(cameras: list[Clip] = Body(min_length=1, max_length=MAX_CLIPS, embed=True)):
-    """Play the clips just uploaded, each as one camera, in this order."""
+def use_clips(cameras: list[Clip] = Body(min_length=1, max_length=MAX_CLIPS, embed=True), offence: str = Body("", max_length=60),
+              description: str = Body("", max_length=300)):
+    """Use the clips just uploaded, each as one camera, in this order, and look through them for the person described."""
     if stage.pending is None:
         raise HTTPException(409, "Upload the clips first")
     if len({c.slot for c in cameras}) < len(cameras):
@@ -403,8 +355,18 @@ def use_clips(cameras: list[Clip] = Body(min_length=1, max_length=MAX_CLIPS, emb
     except (RuntimeError, OSError) as e:
         raise HTTPException(422, f"These clips could not be played: {e}")
     stage.pending = None
-    audit(event="own_clips", cameras=len(cameras))
+    stage.analyse(" ".join(offence.split()), " ".join(description.split()))
+    audit(event="own_clips", cameras=len(cameras), description_characters=len(description))       # not the words
     return {}
+
+
+@app.get("/analysis/{kind}/{cam}/{track}")
+def analysis_picture(kind: str, cam: str, track: int):
+    """A person's photo, or a whole picture with the suspect in a red box, from the last analysis."""
+    jpeg = stage.files.get(f"{kind}/{cam}/{track}")
+    if not jpeg:
+        raise HTTPException(404)
+    return Response(jpeg, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 
 @app.post("/film/{action}")

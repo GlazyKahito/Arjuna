@@ -14,7 +14,7 @@ import type { Dataset, Report } from "./types.ts";
 const THROUGH = "2026-12-20";
 const DAYS = 90;
 /** Somaiya Vidyavihar University, from the landmarks in public/geo/vidyavihar.json. */
-const CAMPUS = [72.89992, 19.0744];
+const CAMPUS = [72.90119, 19.07319]; // Somaiya Ground, Somaiya Vidyavihar University: where the newest case begins
 /** Around two police stations, so their areas can be compared: three near Ghatkopar police station and two near Pant Nagar's. */
 const NEAR_STATIONS = [
   [72.9001, 19.0905], // north of Ghatkopar police station
@@ -25,7 +25,7 @@ const NEAR_STATIONS = [
 ];
 
 /** What the six newest become, where they are not a daytime theft or house-breaking already. */
-const NEWEST = ["Theft", "House-breaking", "Theft", "House-breaking", "Theft", "Theft"];
+const NEWEST = ["Robbery"];
 
 /** [offence, incidents, share detected]. Sexual offences are left out, because a mapped point can identify a victim. */
 const OFFENCES: [string, number, number][] = [
@@ -136,6 +136,7 @@ export function sampleDataset(streets: StreetData, stations: Station[]): Dataset
   };
   const [first, ...rest] = incidents.slice(0, NEWEST.length);
   move(first, CAMPUS);
+  Object.assign(first, { lng: CAMPUS[0], lat: CAMPUS[1], street: "Somaiya Ground, Somaiya Vidyavihar University" });
   rest.forEach((incident, k) => move(incident, NEAR_STATIONS[k]));
 
   // Stages come from a generator of their own, once the list is final, so that adding them moved nothing above.

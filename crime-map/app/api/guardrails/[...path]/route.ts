@@ -19,7 +19,7 @@ async function forward(request: Request, { params }: { params: Promise<{ path: s
       cache: "no-store",
       ...(body ? { body, duplex: "half", headers: { "Content-Type": upload ? "application/octet-stream" : "application/json" } } : {}),
       // uploads are shrunk with ffmpeg before the answer; a new film takes a while to load
-      signal: AbortSignal.timeout(upload ? 20 * 60_000 : path[0] === "witness" ? 70_000 : path[0] === "film" ? 90_000 : 20_000),
+      signal: AbortSignal.timeout(upload ? 20 * 60_000 : path[0] === "film" ? 90_000 : 20_000),
     } as RequestInit);
     return new Response(answer.body, {
       status: answer.status,
