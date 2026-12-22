@@ -85,6 +85,49 @@ chosen on one half of the people. This is the other half. Earlier trips are alwa
 `python -I eval/get_journeys.py`, then `python eval/train_next.py collect tune`, `collect tune 3`, `fit`, `collect heldout` and `test heldout`.
 `eval/next_camera.py` compares the simpler methods.
 
+## Fresh test
+The held-out half had been used five times, so the code and weights above were run once on people nobody had used.
+- **Who.** No unused labelled journeys were left: `get_journeys.py` takes every GeoLife person with `labels.txt` (no dates or
+  people left out), and they all fall in one half by their number. What it drops is outside the 7 by 7 km box (no streets there),
+  train, subway and plane, or shorter than 20 points. So these are the 113 GeoLife people who never wrote down how they travelled;
+  91 of them came into the box. Same box, streets, cameras (seeds 0 to 2), 15 s cut and 30 minute limit.
+- **How they travelled** was guessed by a rule written down before any result was seen (`eval/fresh_journeys.py`): median speed
+  over 31 points under 2 m/s on foot, 2 to 6 bicycle, above 8 vehicle, 6 to 8 dropped; cut where the guess changes; a run is kept
+  with 20 points or more and a 95th percentile speed under 3 m/s on foot, under 8 by bicycle. Car and bus cannot be told apart.
+  On the labelled people's labelled journeys (`fresh_journeys.py geolife.zip check`, run after the test) the points guessed on
+  foot were 69% on foot, 16% bicycle, 15% car or bus; guessed bicycle 77% bicycle, 12% on foot, 11% car or bus; guessed vehicle
+  91% car or bus. Only 55% of car and 41% of bus points came out as vehicle: the rest, slow traffic and stops, was called on
+  foot or bicycle. So the "on foot" and "bicycle" rows hold some slow vehicles, and the vehicle row holds only fast stretches.
+- Earlier trips are those of other fresh people with the same guess. There are more of them than in the held-out half (about 40
+  people a mode, not 10), so "with earlier trips" had more to go on; the first day is the fairer comparison.
+
+| Fresh people, 10 per km² | Losses | First 3 | First 10 | On the watch list | Its usual length | Held out had |
+|---|---|---|---|---|---|---|
+| On foot, with earlier trips | 450, 52 people | 85% | 95% | **93%** | 8 | 94% (8) |
+| first day | | 83% | 95% | 96% | 10 | 94% (9) |
+| Bicycle, with earlier trips | 450, 38 people | 76% | 91% | **96%** | 25 | 94% (39) |
+| first day | | 70% | 88% | 98% | 44 | 94% (48) |
+| Vehicle, with earlier trips | 450, 41 people | 94% | 98% | **97%** | 3 | car 95% (12), bus 97% (14) |
+| first day | | 82% | 95% | 97% | 22 | car 96% (21), bus 98% (20) |
+
+| 3 per km² | Losses | First 3 | First 10 | On the watch list | Its usual length | Held out had |
+|---|---|---|---|---|---|---|
+| On foot, with earlier trips | 313, 39 people | 93% | 99% | **98%** | 4 | 91% (5) |
+| first day | | 93% | 99% | 98% | 6 | |
+| Bicycle, with earlier trips | 450, 35 people | 73% | 89% | **97%** | 22 | 66% (31) |
+| first day | | 70% | 90% | 99% | 30 | 70% |
+| Vehicle, with earlier trips | 450, 42 people | 93% | 97% | **97%** | 2 | car 96% (11), bus 93% (13) |
+| first day | | 82% | 92% | 95% | 12 | |
+
+- **The watch list held the right camera in 93 to 99%**, as on the held-out half, and bicycles at 3 per km² did much better
+  (97%, not 66%). Do not read that as fixed: the bicycles here are guessed from speed, so they are steady 2 to 6 m/s runs, cut
+  wherever the speed changes, while the held-out ones are whole labelled rides. Why the held-out cyclists do worse is still not known.
+- Vehicle runs also end at every long stop, and the vehicle lists with earlier trips are very short (2 or 3 cameras): the trips
+  of others nearly always named the next camera, probably because fast stretches keep to a few main roads (not measured).
+- Whether any unlabelled person is also one of the labelled ones under another number is not known.
+
+`python -I eval/fresh_journeys.py geolife.zip`, then `python eval/fresh_test.py collect`, `collect 3`, `test` and `test 3`.
+
 ## What a witness said
 `guardrails/witness.py` turns words into the way of travelling, the direction and how long ago. **Off unless something calls it.** It
 runs the `claude` program on this computer, logged in by you, with no tools, no connectors and no saved conversation. The words go to
