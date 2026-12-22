@@ -68,8 +68,8 @@
 -0.04012,
 0.12433
 ],
-"enough": 0.955,
-"enough_without_trips": 0.916
+"enough": 0.968,
+"enough_without_trips": 0.933
 },
 "bicycle": {
 "mean": [
@@ -138,8 +138,8 @@
 0.1907,
 -0.08667
 ],
-"enough": 0.951,
-"enough_without_trips": 0.941
+"enough": 0.971,
+"enough_without_trips": 0.975
 },
 "vehicle": {
 "mean": [
@@ -208,8 +208,8 @@
 0.0553,
 -0.05651
 ],
-"enough": 0.961,
-"enough_without_trips": 0.925
+"enough": 0.966,
+"enough_without_trips": 0.951
 }
 }
 }

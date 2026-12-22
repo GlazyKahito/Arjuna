@@ -15,6 +15,7 @@ from guardrails.predict import WEIGHTS, Past, ranked, signals
 from next_camera import DIR, MODE, losses, site
 
 PULL, GOAL = 3.0, .92        # how strongly the weights are held back; how often the watch list should hold the right camera
+SURE = 200, .8               # draws of the tuning people, and how high an answer of them the watch list keeps
 file = lambda half, n: DIR / f"signals_{half}_{float(n):g}.npz"
 
 
@@ -60,6 +61,16 @@ def judge(rows, right, w):
     return out
 
 
+def enough(before, users):
+    """The share of the chances a watch list needs to hold the right camera in GOAL of the cases. A few people move in their
+    own way, so this is worked out again on people drawn again at random from the tuning ones, and a high one of the answers
+    is kept: lists come out a little longer, but they still hold the camera for people who were not among the tuning ones."""
+    rng, who = np.random.default_rng(0), np.unique(users)
+    rows = {u: np.flatnonzero(users == u) for u in who}
+    again = [np.quantile(before[np.concatenate([rows[u] for u in rng.choice(who, len(who))])], GOAL) for _ in range(SURE[0])]
+    return float(np.quantile(again, SURE[1]))
+
+
 def show(past, trips, judged, w):
     for name, sel in (("first day, no trips yet", ~past), ("with earlier trips of others", past)):
         v = [j for j, s in zip(judged, sel) if s]; k = np.array([j[0] for j in v])
@@ -83,7 +94,7 @@ if __name__ == "__main__":
                 for i, j in zip(np.flatnonzero(te), judge(pick(rows, te), pick(right, te), w)): judged[i] = j
             # the share of the chances that a watch list needs, so that it holds the right camera in GOAL of the cases
             for name, sel in (("enough", trips > 0), ("enough_without_trips", trips == 0)):
-                made[m][name] = round(min(float(np.quantile([j[1] for j, s in zip(judged, (mode == m) & sel) if s], GOAL)) + .001, .999), 3)
+                made[m][name] = round(min(enough(np.array([j[1] for j, s in zip(judged, (mode == m) & sel) if s]), user[(mode == m) & sel]) + .001, .999), 3)
             print(m, made[m]["enough"], made[m]["enough_without_trips"])
         WEIGHTS.write_text(json.dumps({"_note": "Made by eval/train_next.py from GeoLife journeys (research use only). How much each signal in predict.py counts.", "modes": made}, indent=0), encoding="utf-8", newline="\n")
         for k in MODE: print(k, "(tuning people, each judged by weights learned without them)"); s = kind == k; show(past[s], trips[s], pick(judged, s), made[MODE[k]])

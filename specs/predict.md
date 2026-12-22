@@ -25,7 +25,8 @@ film with streets to test on.
    from the same camera before, the way back, distance and turn. `next_camera.json` says how much each counts, for each way of
    travelling. `eval/train_next.py` learned that from half of the people.
 9. **The watch list.** `watch` says how many cameras from the top to watch: as many as it took to hold the right one in 92% of the
-   tuning cases. It is short when others all went one way, long when little is known.
+   tuning cases. A few people move in their own way, so that is worked out again on 200 random draws of the tuning people and a
+   high answer (the 80th of 100) is kept. It is short when others all went one way, long when little is known.
 
 Somebody who gets on a motorcycle: choose `vehicle` and go on from that camera. The system never switches by itself.
 
@@ -36,19 +37,23 @@ chosen on one half of the people. This is the other half. Earlier trips are alwa
 
 | About 450 cameras, 10 per km² like Vidyavihar | Losses | Nearest cameras, first 3 | First 3 | First 10 | On the watch list | Its usual length |
 |---|---|---|---|---|---|---|
-| On foot, with earlier trips | 401, 13 people | 62% | 80% | 95% | **93%** | 5 |
-| first day, none yet | | | 79% | 95% | 92% | 6 |
-| Bicycle, with earlier trips | 450, 10 people | 44% | 69% | 84% | **88%** | 16 |
-| first day | | | 63% | 81% | 91% | 27 |
-| Car or taxi, with earlier trips | 450, 11 people | 38% | 85% | 95% | **94%** | 11 |
-| first day | | | 76% | 91% | 96% | 23 |
-| Bus, with earlier trips | 450, 11 people | 44% | 83% | 94% | **97%** | 15 |
-| first day | | | 78% | 93% | 98% | 21 |
+| On foot, with earlier trips | 401, 13 people | 62% | 80% | 95% | **94%** | 6 |
+| first day, none yet | | | 79% | 95% | 93% | 7 |
+| Bicycle, with earlier trips | 450, 10 people | 44% | 69% | 84% | **93%** | 29 |
+| first day | | | 63% | 81% | 92% | 42 |
+| Car or taxi, with earlier trips | 450, 11 people | 38% | 85% | 95% | **95%** | 13 |
+| first day | | | 76% | 91% | 96% | 30 |
+| Bus, with earlier trips | 450, 11 people | 44% | 83% | 94% | **98%** | 18 |
+| first day | | | 78% | 93% | 98% | 30 |
 
-- **With 3 cameras per km² the list is not long enough**: it held the right one in 86% of cases on foot (70 losses), 58% by bicycle, 94%
-  by car and 88% by bus. It was fitted at 10 per km².
-- One list in ten is much longer: 11 on foot, 35 to 41 otherwise.
-- This half of the people had been used twice before to test earlier versions, so it is no longer quite unseen. The versions before
+- **The lists got longer to reach 90% for everybody.** Before the random draws, the list held it in 93% on foot (5 cameras), 88% by
+  bicycle (16), 94% by car (11) and 97% by bus (15). Bicycles now need about twice as many cameras watched.
+- **With 3 cameras per km² it is not good enough**: the list held the right one in 86% of cases on foot (70 losses), 60% by bicycle,
+  95% by car and 89% by bus. A longer list does not help there: for bicycles the right camera is often not among the ones looked at.
+  It was fitted at 10 per km².
+- One list in ten is much longer: 12 on foot, 42 to 54 otherwise.
+- This half of the people had been used three times before to test earlier versions, so it is no longer quite unseen. The random
+  draws were added after it showed 88% for bicycles; they look only at the tuning people. The versions before
   had 72%, 52%, 44% and 57% in the first three (map and direction), then 71%, 58%, 73% and 67% (with trips simply counted).
 - The first three alone do not reach 90%. People choose where they go, and near a crossing several cameras are equally likely.
 - Tried and left out, because they gave 2 points or less or made it worse: trusting the direction more or less, preferring to go
