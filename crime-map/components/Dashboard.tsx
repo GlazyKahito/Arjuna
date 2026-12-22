@@ -831,7 +831,7 @@ export default function Dashboard() {
                   <div>
                     <DetailHead title={`Camera ${camera.id}`} back={selection.back && (() => setSelection(selection.back!))} onClose={() => setSelection(null)}>
                       <p className="mt-1">{placeName(camera, geo) || CITY}</p>
-                      {simulated ? <CameraView key={camera.id} camera={camera} street={placeName(camera, geo) || CITY} /> : <p className="muted mt-3">No video feed is connected.</p>}
+                      {simulated ? <CameraView key={camera.id} camera={camera} /> : <p className="muted mt-3">No video feed is connected.</p>}
                       <dl className="facts mt-3">
                         <dt>Source</dt>
                         <dd>{camera.osm ? <a className="link" href={`https://www.openstreetmap.org/${camera.osm}`} target="_blank" rel="noreferrer">Real, mapped on OpenStreetMap <ExternalLink className="inline size-3" /></a> : "Placeholder for this demo"}</dd>

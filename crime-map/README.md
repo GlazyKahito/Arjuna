@@ -37,10 +37,11 @@ npm run demo       # start the engine for the camera demo
 - **Incidents:** a red X marks each crime. Red dots are the latest suspects still at large, four at most, with a line from the X. Point at a crime to see what it is.
 - **Replay:** open an incident and it plays from the start: the footage of each step at the side, and the suspect's way on the map. Drag the
   slider or click a step to see one again.
-- **Footage:** each step of a simulated incident has a short simulated film, see [Footage](#footage). A record with a real image shows that.
+- **Footage:** each step of a case plays real CCTV of the same kind of crime, from a research dataset, see [Footage](#footage). A record
+  with its own image shows that.
 - **Map views:** each incident, where they gather, the count on each 200 m of street, or the same incidents as a table.
 - **Cameras:** click one, or type its id in the question box, to see its view now or up to 15 minutes back, and the suspects seen on it.
-  The view is simulated: no real camera is connected.
+  No real camera is connected: the view is real street footage from elsewhere, blurred.
 - **Pin:** counts incidents around a point and lists the nearest police stations.
 
 ## Chat
@@ -129,15 +130,34 @@ neighbourhood, colours and base map address. `lib/basemap.ts` turns the base map
 
 ## Footage
 
-**None of it is real.** It is drawn, and each film is stamped "SIMULATED VIDEO". `lib/still.ts` draws it in the browser from the roads and
-building outlines on the map at that spot, the time of day, and the step. The people are plain figures. Shop fronts, walls, trees, vehicles
-and passers-by are invented, and so are most building heights. Outside Vidyavihar no roads are on file, so a camera there shows a plain street.
+**All of it is real video, and none of it is of the case or the place it is shown for.** Nothing is drawn or animated. The incidents
+themselves are still made up (see [Using real records](#using-real-records)), because no public source gives Mumbai's crimes one by one.
 
-What a camera shows depends only on the time, so going back shows the same thing again. Nothing is recorded.
+- **Cases** play real CCTV from the UCF-Crime research dataset, picked by the kind of crime: a theft plays a real theft or shoplifting,
+  a house-breaking a real burglary, a robbery or snatching a real robbery, rioting real vandalism or a fight. The steps at the scene show
+  the crime where the dataset marks it, later steps what the same camera recorded next, and "Suspect detained" a real arrest. Heads are
+  blurred. Killings, shootings, explosions and abuse are left out, so murder and extortion cases have no footage.
+- **Camera views** loop real street footage from the MEVA research dataset (a car park, a bus station and a hospital entrance in the
+  United States), with every person and vehicle blurred.
+- **Each video says on it** where it comes from and that it is not this incident or place. Where nothing fits, the page says "No footage".
 
-Set `DRAWN_IMAGES` in `lib/config.ts` to `false` to turn off the films of incidents. Real video needs a stream address for each camera and a
-player in place of `Film` in `components/CameraView.tsx`. With real records (`simulated: false`) no simulated camera view is shown.
-`public/geo/buildings.json` holds the outlines.
+The videos are not stored in this project. Make them once with Guardrails' Python (its `.venv` has OpenCV and Ultralytics), after its
+`eval/get_meva.py` has fetched MEVA and with its UCF-Crime lists in `data/crime/ucf_meta`:
+
+```
+<guardrails>/.venv/Scripts/python scripts/make_footage.py <guardrails>/data/meva
+<guardrails>/.venv/Scripts/python scripts/make_crime_footage.py <guardrails>
+```
+
+The first blurs the four MEVA clips, using the MEVA annotations and the Guardrails detector (`weights/yolo11s.pt`). The second downloads
+29 of UCF-Crime's test videos (about 480 MB, into `.footage-src/`), cuts each to the crime and up to 25 seconds after it, and blurs heads.
+Both write to `public/footage/`, which git ignores. Without it every step says "No footage".
+
+Credits: MEVA, Kitware Inc. and IARPA, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). UCF-Crime, W. Sultani, C. Chen and
+M. Shah, "Real-world Anomaly Detection in Surveillance Videos", CVPR 2018, for research use.
+
+The six newest sample incidents are daytime thefts and house-breakings, so the first screen opens on cases with footage. Each took the
+offence, time and outcome of an older one of that kind, so every count stays the same.
 
 ## Sending a report
 
@@ -171,6 +191,6 @@ incidents so that a false report cannot reach a real station.
 - Interface: [shadcn/ui](https://ui.shadcn.com), [Recharts](https://recharts.org) and [Lucide](https://lucide.dev).
   shadcn studio's timeline component 05, from [21st.dev](https://21st.dev), is still in the project
   (`components/ui/shadcn-studio-timeline-component-05.tsx`) but is no longer used.
-- Images: [three.js](https://threejs.org).
+- Video: MEVA, Kitware Inc. and IARPA, CC BY 4.0. UCF-Crime, Sultani, Chen and Shah, CVPR 2018, for research use. See [Footage](#footage).
 
 This project is not affiliated with Mumbai Police or the Brihanmumbai Municipal Corporation.
