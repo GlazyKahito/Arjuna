@@ -37,16 +37,16 @@ Tested on real GPS journeys (Microsoft GeoLife, Beijing) over the real streets, 
 time somebody left one camera and reached another within 30 minutes, it had to name that other one. Everything was learned and
 chosen on one half of the people. This is the other half. Earlier trips are always those of other people.
 
-| About 450 cameras, 10 per km² like Vidyavihar | Losses | Nearest cameras, first 3 | First 3 | First 10 | On the watch list | Its usual length |
+| About 450 cameras, 10 per km² like Vidyavihar (after the wider search) | Losses | Nearest cameras, first 3 | First 3 | First 10 | On the watch list | Its usual length |
 |---|---|---|---|---|---|---|
-| On foot, with earlier trips | 401, 13 people | 62% | 80% | 95% | **94%** | 6 |
-| first day, none yet | | | 79% | 95% | 93% | 7 |
-| Bicycle, with earlier trips | 450, 10 people | 44% | 69% | 84% | **93%** | 29 |
-| first day | | | 63% | 81% | 92% | 42 |
-| Car or taxi, with earlier trips | 450, 11 people | 38% | 85% | 95% | **95%** | 13 |
-| first day | | | 76% | 91% | 96% | 30 |
-| Bus, with earlier trips | 450, 11 people | 44% | 83% | 94% | **98%** | 18 |
-| first day | | | 78% | 93% | 98% | 30 |
+| On foot, with earlier trips | 401, 13 people | 62% | 80% | 94% | **94%** | 8 |
+| first day, none yet | | | 78% | 94% | 94% | 9 |
+| Bicycle, with earlier trips | 450, 10 people | 44% | 69% | 85% | **94%** | 39 |
+| first day | | | 63% | 80% | 94% | 48 |
+| Car or taxi, with earlier trips | 450, 11 people | 38% | 84% | 95% | **95%** | 12 |
+| first day | | | 73% | 91% | 96% | 21 |
+| Bus, with earlier trips | 450, 11 people | 44% | 82% | 94% | **97%** | 14 |
+| first day | | | 77% | 93% | 98% | 20 |
 
 - **The lists got longer to reach 90% for everybody.** Before the random draws, the list held it in 93% on foot (5 cameras), 88% by
   bicycle (16), 94% by car (11) and 97% by bus (15). Bicycles now need about twice as many cameras watched.
@@ -64,10 +64,16 @@ chosen on one half of the people. This is the other half. Earlier trips are alwa
 
   On the tuning people, looking further alone gave 84% for bicycles, and learning at 3 per km² too 81%. For the held-out
   bicycles the right camera is among the ones looked at in only 70% of losses even now (on foot, car, bus 99%), so the list cannot
-  do better than that: 8 people, a few of whom ride further than 4.8 km between cameras. The first 15 did not change (65%), so
+  do better than that: 8 people; why their next camera is still not reached was not measured. The first 15 did not change (65%), so
   the gain is cameras that were not looked at before, at the price of longer lists.
-- At 10 per km² (held out, signals collected again): see below.
-- One list in ten is much longer: 12 on foot, 42 to 54 otherwise.
+- **At 10 per km² it held the right camera as often as before** (the table above, signals collected again with the wider search),
+  but bicycle lists got longer: usually 39 cameras with earlier trips (was 29), 48 on the first day (was 42). On foot 8 (was 6);
+  car 12 (13) and bus 14 (18) got shorter. Before: 94%, 93%, 95%, 98% with earlier trips.
+- The weights were learned on tuning signals at 10 per km² collected before the wider search; there it changes only where the 60th
+  nearest camera is beyond 2.2 km, about 1 camera in 10. The tuning columns above come from weights learned without each fifth of the
+  people, but with the earlier watch-list shares. The 3 per km² rule was shaped on few distinct tuning trips: the misses were
+  nearly all 3.1 to 3.5 km along the streets.
+- One list in ten is much longer at 10 per km²: 14 on foot, 37 to 69 otherwise.
 - This half of the people had been used three times before to test earlier versions, so it is no longer quite unseen. The random
   draws were added after it showed 88% for bicycles; they look only at the tuning people. The versions before
   had 72%, 52%, 44% and 57% in the first three (map and direction), then 71%, 58%, 73% and 67% (with trips simply counted).
@@ -76,7 +82,7 @@ chosen on one half of the people. This is the other half. Earlier trips are alwa
   straight on, several ways to each place, popular streets, and one-way streets. Boosted trees did 1 to 3 points better than these
   weights for some, but need another package.
 
-`python -I eval/get_journeys.py`, then `python eval/train_next.py collect tune`, `fit`, `collect heldout` and `test heldout`.
+`python -I eval/get_journeys.py`, then `python eval/train_next.py collect tune`, `collect tune 3`, `fit`, `collect heldout` and `test heldout`.
 `eval/next_camera.py` compares the simpler methods.
 
 ## What a witness said
