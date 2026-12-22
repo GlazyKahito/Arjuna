@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { PLACE } from "@/lib/config";
 import { cn } from "@/lib/utils";
+import { ApiKeyButton } from "./ApiKey";
 import { ChatList } from "./ChatList";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
@@ -86,6 +87,7 @@ export function Shell({ page, chat, onAgain, lists, children }: Props) {
             <Link href={href} className="side-row" aria-label={label} aria-current={id === page ? "page" : undefined} onClick={() => { closeDrawer(); if (id === page) onAgain?.(); }}><Icon /><span>{label}</span></Link>))}
         </nav>
         <div className="side-lists">{lists}<ChatList current={chat ?? null} onOpen={closeDrawer} /></div>
+        <div>{row("API key", <ApiKeyButton />)}</div>
       </aside>
       <button type="button" className="scrim" aria-label="Close the side panel" tabIndex={isOpen ? 0 : -1} onClick={closeDrawer} />
       {children}

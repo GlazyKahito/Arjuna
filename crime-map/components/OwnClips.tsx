@@ -2,6 +2,7 @@
 
 import { ArrowDown, ArrowUp, Film, ScanSearch, Upload, X } from "lucide-react";
 import { useEffect, useRef, useState, type DragEvent } from "react";
+import { keyHeaders } from "@/lib/api-key";
 import { CLIP_KINDS, clipLength, kindOf, MAX_CLIPS } from "@/lib/engine";
 import { frameSeconds, SHEET_FRAMES, type ClipStory } from "@/lib/describe";
 import { isStaged, type SampleClip } from "@/lib/prototype";
@@ -145,7 +146,7 @@ async function lookAt(clips: { url: string; name: string; seconds: number | null
   try {
     const sent = await Promise.all(clips.map(async (c, i) => ({ name: c.name.trim() || `Camera ${i + 1}`, seconds: c.seconds ?? 0, stills: await sheetsOf(c.url, frameSeconds(c.seconds ?? 0)) })));
     if (!sent.some((c) => c.stills.length)) return { story: null, problem: "This browser could not play these clips, so nothing could be looked at. Try .mp4 files." };
-    const answer = await fetch("/api/clips", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ clips: sent }) });
+    const answer = await fetch("/api/clips", { method: "POST", headers: { "Content-Type": "application/json", ...keyHeaders() }, body: JSON.stringify({ clips: sent }) });
     const body = await answer.json().catch(() => ({}));
     if (!answer.ok) return { story: null, problem: typeof body.error === "string" ? body.error : "The clips could not be looked at." };
     // The server has already checked the story and numbered the clips from 0.

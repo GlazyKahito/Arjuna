@@ -2,7 +2,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { RULES, countFor, promptFor, readMessages, recordsText } from "@/lib/chat";
 import { askClaude } from "@/lib/claude";
-import { onThisComputer } from "@/lib/engine";
+import { KEY_HEADER, looksLikeKey } from "@/lib/api-key";
+import { fromOwnPage, onThisComputer } from "@/lib/engine";
 import { Locator, type LngLat } from "@/lib/geo";
 import { loadDataset } from "@/lib/source";
 import { namesIn, sightingsOf, timelineOf, withTimelines } from "@/lib/timeline";
@@ -33,8 +34,14 @@ let loaded: ReturnType<typeof load> | undefined;
 /** One JSON object a line: {text} as the answer arrives, or {error}. */
 export async function POST(request: Request) {
   const refuse = (error: string, status: number) => Response.json({ error }, { status });
-  // It runs a program on this computer and uses its owner's Claude plan.
-  if (!onThisComputer("POST", request.headers.get("host"), request.headers.get("origin"))) return refuse("Only available on this computer.", 403);
+  // Without a key it runs a program on this computer and uses its owner's Claude plan, so only this computer may ask.
+  // With the visitor's own key it uses their account, so the shared site may ask too.
+  const key = request.headers.get(KEY_HEADER)?.trim() ?? "";
+  if (key && !looksLikeKey(key)) return refuse("That does not look like an Anthropic API key. Keys start with sk-ant-.", 400);
+  const host = request.headers.get("host"), origin = request.headers.get("origin");
+  if (!onThisComputer("POST", host, origin) && !(key && fromOwnPage("POST", host, origin))) {
+    return refuse(key ? "Only available on this site." : "To use chat here, add your own Anthropic API key under API key in the side panel.", 403);
+  }
   const body = await request.text();
   if (body.length > 1_000_000) return refuse("This chat is too long. Start a new one.", 413);
   let messages;
@@ -53,7 +60,7 @@ export async function POST(request: Request) {
   const exact = countFor(last.text, data.incidents, data.through, data.days);
   // Those named last matter most.
   const given = [...new Set([...namesIn(last.text), ...(last.open ? [last.open.toUpperCase()] : []), ...messages.slice(0, -1).reverse().flatMap((m) => namesIn(m.text)).slice(0, 6)])];
-  const ask = (timelines: string) => askClaude(RULES, promptFor(messages, records, exact, timelines), stop.signal);
+  const ask = (timelines: string) => askClaude(RULES, promptFor(messages, records, exact, timelines), stop.signal, key || undefined);
   const encoder = new TextEncoder();
   return new Response(new ReadableStream({
     async start(controller) {
