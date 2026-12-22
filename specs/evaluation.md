@@ -199,20 +199,42 @@ camera ignored. `python eval/market_official.py <folder>`:
 - **The system does not use these models.** Tried on video, our OSNet put more people in the wrong place, see "Another person look
   model" below. The larger one has not been tried there.
 ## Vehicle tracking on traffic video
-Real fixed cameras without ground calibration, so this tests `tracker.py`. Cars are tracked on movement alone. Before and
-after the limit on how far a vehicle may be from where its speed puts it was tightened; same detections (yolo11s):
+Real fixed cameras without ground calibration, so this tests `tracker.py`. Cars are tracked on movement alone.
+Measured 2026-12-22, same detections (yolo11s at 1600 px; UVH-26 at 640 px for "typed"). IDF1 / MOTA / ID switches:
 
-| Video | IDF1 | MOTA | ID switches |
-|---|---|---|---|
-| UA-DETRAC, 4 tuning videos | 26.8% -> 37.7% | 20.9% -> 21.6% | 105 -> 57 |
-| UA-DETRAC, 4 videos run once at the end | 29.5% -> 42.7% | 24.7% -> 25.1% | 90 -> 91 |
-| VNTraffic (Hanoi junction, 17 s), run once | 40.1% -> 60.3% | 45.0% -> 49.3% | 112 -> 49 |
+| Video | Ordinary camera, before -> after | Typed camera, before -> after |
+|---|---|---|
+| UA-DETRAC, 4 tuning videos (1,146 pictures, 5 a second) | 55.9 / 38.6 / 55 -> **86.4 / 75.2 / 10** | 78.0 / 66.5 / 35 -> **80.2 / 68.3 / 22** |
+| UA-DETRAC, 4 videos run once at the end | 56.5 / 41.2 / 72 -> **84.2 / 72.0 / 28** | 78.9 / 71.4 / 52 -> **81.8 / 73.1 / 46** |
+| VNTraffic (Hanoi junction, 17 s), run once | 56.9 / 42.9 / 68 -> **73.5 / 61.2 / 42** | 60.9 / 31.2 / 36 -> **60.0 / 33.8 / 41** (worse) |
+| RoundaboutHD cameras 2-4 (4K, 10 min each, its own YOLOv12x detections), run once | 58.0 / 41.3 / 636 -> 58.2 / 41.6 / 581 | |
 
-- An ordinary camera ignores vehicles under 64 px tall, which is most of them here: only 27 to 30% of UA-DETRAC's labelled
-  vehicle sightings are found (59% in VNTraffic). That caps IDF1.
-- Both label sets leave out some vehicles that are visible (two-wheelers and far-away cars), which count as mistakes here. Use
-  the numbers to compare versions, not as the true error rate.
-- UA-DETRAC is China, VNTraffic Vietnam. We found no openly downloadable Indian fixed-camera video with track labels.
+What changed: one box per vehicle across car, truck and bus; vehicles followed from 32 px instead of 64 (ordinary
+camera; typed cameras already did); overlap with the predicted box counts for a match; a vehicle's possible place stops
+growing after 0.5 s unseen. Most of the gain is the 32 px: at 64 only 44% of UA-DETRAC's vehicles were found.
+
+- **The scores before 2026-12-22 were wrong.** This copy of UA-DETRAC does have its "ignore" areas, as boxes of class
+  `ignored`, and they were scored as vehicles that are never found, and right finds inside them as mistakes (IDF1 about
+  38% where it was 55%). Now, as in the official evaluation, boxes half or more inside such an area that match no
+  labelled vehicle are left out: neither rewarded nor penalised (`fair` in `eval/traffic_tracking.py`).
+- On UA-DETRAC, with perfect numbers on the same boxes, IDF1 would be 85.4% (ordinary) and 84.1% (typed): what is left is
+  mostly vehicles not found, not wrong numbers.
+- Typed cameras leave out two-wheelers and bicycles on UA-DETRAC, which does not label them.
+- RoundaboutHD (University of Bath, 2025; the page states only "MIT" for software, no data licence) is 4K: the smallest size
+  scales up to 64 px there, so only the matching changed. Camera 1 was used to choose settings, 2 to 4 only checked once.
+  Its labels leave out the car park, which counts against every version alike. It gave 165 -> 200 new numbers started on
+  the spot where another track ended within 2 minutes (parked or queuing vehicles renumbered): **worse**.
+- Tried and not kept (tuning videos, 3 to 6 box variations, 5 and 2.5 pictures a second): a second pass for weak detections
+  (helps the ordinary camera, hurts the typed one), flow direction learned from the traffic (no gain or worse), colour
+  histograms (+0.1 point, and no pictures in RoundaboutHD's detections), ending a track on a jump in size (worse), a
+  longer memory (worse), a long memory for vehicles that stood still (no measurable change; would hand a waiting car's
+  number to the next car stopping on the same spot).
+- Both label sets leave out some visible vehicles. Use the numbers to compare versions.
+- **Vehicle look calibration, measured but not switched.** On RoundaboutHD's ReID photos (310 real vehicles, 4 cameras, 1,664
+  photos), fitted across cameras on half the vehicles: llr = 14.9 * similarity - 7.1 (five other halves: 13.6 to 15.8, -6.4
+  to -7.7). On the other half it beats the guess in use (12, -7): log loss 0.187 against 0.233, and on simulated CARLA
+  0.214 against 0.248. But on UA-DETRAC, the same car at two places in one camera, it is much worse (0.79 against 0.43):
+  different cars look more alike there. So `calibration.json` is unchanged; vehicles are still never followed automatically.
 
 ## Vehicle types on Indian roads
 IISc's UVH-26 YOLO11-S, used by cameras with `"vehicle_types": true`, on 800 random UVH-26 validation images (Bengaluru CCTV,
@@ -251,7 +273,7 @@ On the types that yolo11s also knows (hatchback, sedan, SUV, MUV and van as car;
 - UVH-26 does not label every parked or distant vehicle, which counts against both models.
 - UVH-26 draws a two-wheeler with its rider, COCO without, so part of yolo11s's low score there is a different idea of the box.
 - 640 px was chosen over 1280 on these same images.
-- On the UA-DETRAC videos run once, a typed camera tracks at 51.4% IDF1 and 78 ID switches (two-wheelers left out, since they are
+- On the UA-DETRAC videos run once, scored before the fix for unlabelled areas, a typed camera tracks at 51.4% IDF1 and 78 ID switches (two-wheelers left out, since they are
   not labelled there) with 55.7% of vehicles found, because it keeps vehicles from 32 px. With the old tracker: 33.8% and 286.
 - It adds about 7 ms a frame in batches of 8 on an RTX 3050 (about 34 ms one frame at a time while the card is shared).
 

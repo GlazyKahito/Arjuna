@@ -9,6 +9,14 @@ from scipy.optimize import linear_sum_assignment
 LOST_AFTER = 3.0                                  # s unseen before a track ends
 TOP_SPEED = {"person": 8.0, "vehicle": 40.0}      # m/s
 HEIGHT = {"person": 1.7, "vehicle": 1.6}          # m, used for scale when a camera is not calibrated
+SETTLED = 0.5          # s. A vehicle's place is not less sure after a longer gap: a car does not swerve further for being unseen
+OVERLAP = 6.0          # how much a vehicle box lying where its track was heading counts (cost per unit of overlap)
+
+
+def _overlap(a, b):
+    """Shared area over total area of two boxes."""
+    w = max(min(a[2], b[2]) - max(a[0], b[0]), 0) * max(min(a[3], b[3]) - max(a[1], b[1]), 0)
+    return w / max((a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - w, 1e-9)
 
 
 class Tracker:
@@ -61,8 +69,13 @@ class Tracker:
         off = np.linalg.norm(pos - k["pos"] - k["vel"] * dt) * m
         # A vehicle may already be fast when first seen, but then it cannot dodge as a person can. Loose limits here
         # made cars in a queue swap numbers (eval/traffic_tracking.py).
-        sd = 0.3 + 0.8 * dt * (1 if k["kind"] == "person" else 4 if k["n"] == 1 else 0.5)
+        if k["kind"] == "person":
+            sd = 0.3 + 0.8 * dt
+        else:       # without this limit, IDF1 on the UA-DETRAC tuning videos was 1 to 2 points lower
+            sd = 0.3 + 0.8 * min(dt, SETTLED) * (4 if k["n"] == 1 else 0.5)
         cost = 0.5 * (off / sd) ** 2 + 2 * abs(math.log(ratio))
+        if k["kind"] == "vehicle":     # cars in a queue are close in metres, but a box rarely overlaps the wrong one's
+            cost -= OVERLAP * _overlap(np.add(k["box"], np.tile(k["vel"] * dt, 2)), d["box"])
         if d["emb"] is not None and k["emb"] is not None:
             slope, offset = self.calibration[k["kind"]]
             cost -= np.clip(slope * float(k["emb"] @ d["emb"]) + offset, -8, 5)
