@@ -11,7 +11,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from ".
 
 const n = (v: number) => v.toLocaleString("en");
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
-const RAMP = ["#f0f0f0", "#dadada", "#bdbdbd", "#9b9b9b", "#787878", "#565656", "#333333", "#0d0d0d"];
+const RAMP = ["#262626", "#333333", "#474747", "#5e5e5e", "#7a7a7a", "#9b9b9b", "#c4c4c4", "#ececec"];
 const hourLabel = (h: number) => `${String(h).padStart(2, "0")}:00`;
 
 const SERIES: ChartConfig = Object.fromEntries(GROUPS.map((g) => [g.id, { label: g.label, color: g.color }]));
@@ -90,7 +90,7 @@ export function Ranks({ items, noun, selected, onSelect, asTable }: RanksProps) 
         {[...top, ...extra].map((i) => (
           <li key={i.name}>
             <button type="button" aria-pressed={selected === i.name} title={`${n(i.count)} incidents, ${share(i)}`} onClick={() => onSelect(selected === i.name ? "" : i.name)}>
-              <i style={{ width: `${(i.count / max) * 100}%`, background: i.group ? GROUP_COLOR[i.group] : "#6b6b6b" }} />
+              <i style={{ width: `${(i.count / max) * 100}%`, background: i.group ? GROUP_COLOR[i.group] : "#8a8a8a" }} />
               <span>{i.name}</span>
               <span>{n(i.count)}</span>
             </button>

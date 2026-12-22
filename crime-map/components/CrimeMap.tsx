@@ -199,7 +199,7 @@ function cameraBadge(fill: string, ink: string, off = false): ImageData {
   c.fillStyle = fill;
   c.fill();
   c.lineWidth = 3;
-  c.strokeStyle = fill === "#fff" ? ink : "#fff";
+  c.strokeStyle = fill === "#262626" ? ink : "#121212";
   c.stroke();
   c.fillStyle = ink;
   c.beginPath();
@@ -286,14 +286,14 @@ export default function CrimeMap(props: Props) {
       m.addImage("shield", shield(), { pixelRatio: 2 });
       m.addImage("onward", arrow(), { pixelRatio: 2 });
       m.addImage("crime-scene", cross(), { pixelRatio: 2 });
-      m.addImage("camera-real", cameraBadge("#171717", "#fff"), { pixelRatio: 2 });
-      m.addImage("camera-placeholder", cameraBadge("#fff", "#737373"), { pixelRatio: 2 });
-      m.addImage("camera-off", cameraBadge("#fff", "#a3a3a3", true), { pixelRatio: 2 });
+      m.addImage("camera-real", cameraBadge("#f5f5f5", "#171717"), { pixelRatio: 2 });
+      m.addImage("camera-placeholder", cameraBadge("#262626", "#bdbdbd"), { pixelRatio: 2 });
+      m.addImage("camera-off", cameraBadge("#262626", "#6b6b6b", true), { pixelRatio: 2 });
 
       // Quietens the base map under the labels, so the incidents carry the colour.
       m.addLayer({ id: "quiet", type: "background", paint: { "background-color": "#fff", "background-opacity": 0 } }, firstLabel);
       m.addLayer(
-        { id: "wards", type: "line", source: "wards", paint: { "line-color": "#0d0d0d", "line-opacity": 0.2, "line-width": 1.2, "line-dasharray": [4, 3] } },
+        { id: "wards", type: "line", source: "wards", paint: { "line-color": "#ffffff", "line-opacity": 0.25, "line-width": 1.2, "line-dasharray": [4, 3] } },
         firstLabel,
       );
       m.addLayer(
@@ -318,7 +318,7 @@ export default function CrimeMap(props: Props) {
         {
           id: "stretches-edge", type: "line", source: "stretches",
           layout: { visibility: "none", "line-cap": "round", "line-join": "round" },
-          paint: { "line-color": "#fff", "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 10, 3, 14, 8, 17, 18] },
+          paint: { "line-color": "#121212", "line-width": ["interpolate", ["exponential", 1.4], ["zoom"], 10, 3, 14, 8, 17, 18] },
         },
         firstLabel,
       );
@@ -330,25 +330,25 @@ export default function CrimeMap(props: Props) {
         },
         firstLabel,
       );
-      m.addLayer({ id: "pin-area", type: "fill", source: "pin", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#0d0d0d", "fill-opacity": 0.08 } }, firstLabel);
-      m.addLayer({ id: "pin-edge", type: "line", source: "pin", filter: ["==", ["geometry-type"], "Polygon"], paint: { "line-color": "#0d0d0d", "line-width": 2 } });
+      m.addLayer({ id: "pin-area", type: "fill", source: "pin", filter: ["==", ["geometry-type"], "Polygon"], paint: { "fill-color": "#ffffff", "fill-opacity": 0.08 } }, firstLabel);
+      m.addLayer({ id: "pin-edge", type: "line", source: "pin", filter: ["==", ["geometry-type"], "Polygon"], paint: { "line-color": "#ffffff", "line-width": 2 } });
 
       // Raised buildings, for the tilted view.
       m.addLayer({
         id: "buildings", type: "fill-extrusion", source: "openmaptiles", "source-layer": "building", minzoom: 13,
         layout: { visibility: "none" },
-        paint: { "fill-extrusion-color": "#d4d4d4", "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6], "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0], "fill-extrusion-opacity": 0.75 },
+        paint: { "fill-extrusion-color": "#333333", "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6], "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0], "fill-extrusion-opacity": 0.75 },
       }, firstLabel);
 
       // Movements: a line with arrows along it on a white bed, so they stay readable over any street. Dots are the way still ahead.
       const bed: maplibregl.LineLayerSpecification["layout"] = { "line-cap": "round", "line-join": "round" };
       m.addLayer({ id: "live-trails", type: "line", source: "live-trails", layout: bed, paint: { "line-color": ALERT, "line-width": 2.5, "line-dasharray": [0, 2.6], "line-opacity": 0.4 } });
-      m.addLayer({ id: "ahead", type: "line", source: "ahead", layout: bed, paint: { "line-color": "#737373", "line-width": 4, "line-dasharray": [0, 2.4], "line-opacity": 0.55 } });
-      m.addLayer({ id: "trail-bed", type: "line", source: "trail", layout: bed, paint: { "line-color": "#fff", "line-width": 10, "line-opacity": 0.9 } });
+      m.addLayer({ id: "ahead", type: "line", source: "ahead", layout: bed, paint: { "line-color": "#a3a3a3", "line-width": 4, "line-dasharray": [0, 2.4], "line-opacity": 0.55 } });
+      m.addLayer({ id: "trail-bed", type: "line", source: "trail", layout: bed, paint: { "line-color": "#121212", "line-width": 10, "line-opacity": 0.9 } });
       m.addLayer({ id: "trail", type: "line", source: "trail", layout: bed, paint: { "line-color": ALERT, "line-width": 6 } });
       m.addLayer({ id: "trail-way", type: "symbol", source: "trail", layout: { "symbol-placement": "line", "symbol-spacing": 46, "icon-image": "onward", "icon-size": 0.6, "icon-allow-overlap": true, "icon-ignore-placement": true } });
 
-      m.addLayer({ id: "views", type: "fill", source: "views", minzoom: 15, paint: { "fill-color": "#171717", "fill-opacity": ["case", ["get", "seen"], 0.3, 0.14] } });
+      m.addLayer({ id: "views", type: "fill", source: "views", minzoom: 15, paint: { "fill-color": "#ffffff", "fill-opacity": ["case", ["get", "seen"], 0.3, 0.14] } });
       const scene: maplibregl.SymbolLayerSpecification["layout"] = { "icon-image": "crime-scene", "icon-size": ["interpolate", ["linear"], ["zoom"], 12, 0.34, 14, 0.5, 17, 0.9], "icon-allow-overlap": true, "icon-ignore-placement": true };
       m.addLayer({ id: "points", type: "symbol", source: "incidents", maxzoom: STREET_ZOOM, layout: scene });
       m.addLayer({ id: "places", type: "symbol", source: "places", minzoom: STREET_ZOOM, layout: scene });
@@ -360,7 +360,7 @@ export default function CrimeMap(props: Props) {
       m.addLayer({
         id: "stretch-count", type: "symbol", source: "stretches", minzoom: 14, filter: [">", ["get", "count"], 1],
         layout: { visibility: "none", "symbol-placement": "line-center", "text-field": ["to-string", ["get", "count"]], "text-font": ["Noto Sans Bold"], "text-size": 14, "text-rotation-alignment": "viewport" },
-        paint: { "text-color": STREET_RAMP[4], "text-halo-color": "#fff", "text-halo-width": 3 },
+        paint: { "text-color": STREET_RAMP[4], "text-halo-color": "#121212", "text-halo-width": 3 },
       });
       m.addLayer({
         id: "cameras", type: "symbol", source: "cameras", minzoom: 11,
@@ -375,7 +375,7 @@ export default function CrimeMap(props: Props) {
         // Placeholders would cover the neighbourhood, so they wait until a street fills the screen.
         filter: CAMERAS_NEAR,
       });
-      m.addLayer({ id: "cameras-seen", type: "circle", source: "cameras", filter: ["get", "seen"], paint: { "circle-radius": 14, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": "#171717", "circle-stroke-width": 2.5 } });
+      m.addLayer({ id: "cameras-seen", type: "circle", source: "cameras", filter: ["get", "seen"], paint: { "circle-radius": 14, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": "#f5f5f5", "circle-stroke-width": 2.5 } });
       m.addLayer({
         id: "stations", type: "symbol", source: "stations",
         layout: {
@@ -385,20 +385,20 @@ export default function CrimeMap(props: Props) {
           "text-field": ["step", ["zoom"], "", 14, ["concat", ["get", "name"], " police station"]],
           "text-font": ["Noto Sans Bold"], "text-size": 11, "text-anchor": "top", "text-offset": [0, 1.1], "text-optional": true, "text-max-width": 9,
         },
-        paint: { "text-color": "#0d0d0d", "text-halo-color": "#fff", "text-halo-width": 1.8 },
+        paint: { "text-color": "#ececec", "text-halo-color": "#121212", "text-halo-width": 1.8 },
       });
-      m.addLayer({ id: "pin-point", type: "circle", source: "pin", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 7, "circle-color": "#0d0d0d", "circle-stroke-color": "#fff", "circle-stroke-width": 3 } });
-      m.addLayer({ id: "selected", type: "circle", source: "selected", paint: { "circle-radius": 20, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": "#0d0d0d", "circle-stroke-width": 3 } });
-      m.addLayer({ id: "stops", type: "circle", source: "stops", paint: { "circle-radius": ["case", ["get", "now"], 12, 9.5], "circle-color": ["case", ["get", "now"], ALERT, "#fff"], "circle-stroke-color": ["case", ["get", "reached"], ALERT, "#a3a3a3"], "circle-stroke-width": 2 } });
+      m.addLayer({ id: "pin-point", type: "circle", source: "pin", filter: ["==", ["geometry-type"], "Point"], paint: { "circle-radius": 7, "circle-color": "#ececec", "circle-stroke-color": "#121212", "circle-stroke-width": 3 } });
+      m.addLayer({ id: "selected", type: "circle", source: "selected", paint: { "circle-radius": 20, "circle-color": "rgba(0,0,0,0)", "circle-stroke-color": "#ececec", "circle-stroke-width": 3 } });
+      m.addLayer({ id: "stops", type: "circle", source: "stops", paint: { "circle-radius": ["case", ["get", "now"], 12, 9.5], "circle-color": ["case", ["get", "now"], ALERT, "#1c1c1c"], "circle-stroke-color": ["case", ["get", "reached"], ALERT, "#a3a3a3"], "circle-stroke-width": 2 } });
       m.addLayer({
         id: "stop-numbers", type: "symbol", source: "stops",
         layout: { "text-field": ["to-string", ["get", "n"]], "text-font": ["Noto Sans Bold"], "text-size": 11, "text-allow-overlap": true, "text-ignore-placement": true },
-        paint: { "text-color": ["case", ["get", "now"], "#fff", ["get", "reached"], ALERT, "#525252"] },
+        paint: { "text-color": ["case", ["get", "now"], "#fff", ["get", "reached"], ALERT, "#bdbdbd"] },
       });
       // Names what happened at each stop reached, where there is room.
       const words: Pick<maplibregl.SymbolLayerSpecification, "layout" | "paint"> = {
         layout: { "text-field": ["get", "label"], "text-font": ["Noto Sans Bold"], "text-size": 12, "text-max-width": 14, "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 1.5, "text-justify": "auto" },
-        paint: { "text-color": "#0d0d0d", "text-halo-color": "#fff", "text-halo-width": 2 },
+        paint: { "text-color": "#ececec", "text-halo-color": "#121212", "text-halo-width": 2 },
       };
       m.addLayer({ id: "stop-words", type: "symbol", source: "stops", filter: ["get", "reached"], ...words, layout: { ...words.layout, "symbol-sort-key": ["case", ["get", "now"], 0, 1] } });
       m.addLayer({ id: "scene-words", type: "symbol", source: "scene", ...words });
