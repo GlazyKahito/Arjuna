@@ -18,6 +18,7 @@ import numpy as np
 from . import calibration
 from .incidents import Incidents
 from .mesh import Mesh, Transit, build_graph
+from .predict import Past, Roads, expect
 from .rules import Rules
 from .site import Ground, Site, to_metres
 from .tracker import Tracker
@@ -206,6 +207,26 @@ class Engine:
         self.background, self.looking = None, None      # run() looks at vehicles on the side: (job, [(cam, track)])
         self.lock, self.took, self.tidied, self.stopping = threading.Lock(), None, -math.inf, threading.Event()
         self.faults, self.fault_lock = {}, threading.Lock()          # part that failed -> what and how often, until acknowledged
+        # number plates, read on the side with the vehicle looks; on unless "plates": false. Never used for matching.
+        self.plates = None
+        if cfg.get("plates", True):
+            try:
+                from .plates import DET_PATH, OCR_PATH, PlateReader
+                if DET_PATH.exists() and OCR_PATH.exists():     # get_weights.sh fetches them; without them, no plates
+                    self.plates = PlateReader()
+            except Exception as e:          # no weights or no onnxruntime: vehicles go without plates
+                self._fault("plate reader", e)
+        # where a case may show up next (predict.py): streets from cfg["roads"] if given, else straight links between cameras
+        self.where = {c["id"]: (c["lat"], c["lon"]) for c in cfg["cameras"]}
+        self.roads, self.past, self.told, self.next_memo = None, Past(), {}, {}
+        try:
+            if cfg.get("roads"):
+                self.roads = Roads(json.loads((path.parent / cfg["roads"]).read_text(encoding="utf-8"))["roads"])
+            elif len(self.where) > 1:
+                pairs = {tuple(sorted((a, b))) for a, n in self.graph.items() for b in n}
+                self.roads = Roads([[self.where[a][1], self.where[a][0], self.where[b][1], self.where[b][0]] for a, b in pairs])
+        except Exception as e:
+            self._fault("next camera", e)
 
     def log(self, by="system", **event):
         """One line per event. `session` differs for every run; with it, case, track and alert numbers are unique.
@@ -428,8 +449,19 @@ class Engine:
         for *_, tr in waiting:
             tr["looks"], tr["looked"] = tr.get("looks", 0) + 1, self.t
         if waiting:
-            job = self.background.submit(self.embed, "vehicle", [w[3]["crop"].copy() for w in waiting])
+            job = self.background.submit(self._side_looks, [w[3]["crop"].copy() for w in waiting])
             self.looking = job, [(w[2].id, w[3]["id"]) for w in waiting]
+
+    def _side_looks(self, crops):
+        """Vehicle looks, and a plate read of each crop if the plate reader is there."""
+        looks = self.embed("vehicle", crops)
+        reads = [None] * len(crops)
+        if self.plates is not None:
+            try:
+                reads = [self.plates.read_full(c) for c in crops]
+            except Exception as e:      # plates are a hint: the looks still count
+                self._fault("plate reader", e)
+        return looks, reads
 
     def _collect_looks(self):
         """Vehicle looks that were worked out on the side since the last step. The vehicle may have left by now, so its
@@ -438,11 +470,16 @@ class Engine:
             return
         (job, keys), self.looking = self.looking, None
         try:
-            looks = job.result()
+            looks, reads = job.result()
         except Exception as e:
             return self._fault("vehicle look model", e)
         with self.lock:
-            for (cam, tid), e in zip(keys, looks):
+            for (cam, tid), e, read in zip(keys, looks, reads):
+                if read is not None:
+                    from .plates import PlateVote
+                    key = self._key(cam, tid)
+                    self.votes.setdefault(key, {}).setdefault("plate", PlateVote()).add(read)
+                    self.votes.move_to_end(key)
                 tr = self.cameras[cam].tracks.get(tid)
                 if tr:
                     tr["sum"] = FADE * tr["sum"] + e
@@ -554,7 +591,58 @@ class Engine:
             out[field] = max(total, key=total.get) if total else None
         if self.car_models and out["type"] not in CAR_TYPES:
             out["model"] = None         # single frames flicker: a bus taken for a car once or twice is still a bus
+        plate = None
+        if self.plates is not None:     # all reads of all sightings, voted together
+            from .plates import PlateVote
+            vote = PlateVote()
+            for key in {self._key(*s) for s in sightings}:
+                if "plate" in self.votes.get(key, {}):
+                    vote.reads += self.votes[key]["plate"].reads
+            plate = vote.result()
+        out["plate"] = {"text": plate.text, "conf": round(plate.conf, 2), "reads": plate.n_reads} if plate and plate.conf >= 0.3 else None
         return out
+
+    def next_cameras(self, case):
+        """Which cameras to watch for this case, best first (predict.py), once it has not been seen for a few seconds.
+        Uses the witness's way of travelling and direction if one was given. Hold engine.lock."""
+        if self.roads is None or case.status == "closed" or not case.trail:
+            return None
+        hops = sorted(case.trail, key=lambda h: h["last"])
+        waited = self.t - hops[-1]["last"]
+        if waited < 2:
+            return None
+        told = self.told.get(case.id, {})
+        mode = told.get("mode") or ("vehicle" if case.kind == "vehicle" else "walk")
+        seen = [(h["cam"], h["last"]) for h in hops if h["cam"] in self.where][-20:]
+        if not seen:
+            return None
+        key = case.id, tuple(seen), mode, told.get("heading"), int(waited // 5)
+        if key not in self.next_memo:
+            offline = {c.id for c in self.cameras.values() if c.offline}
+            try:
+                r = expect(self.roads, self.where, seen, waited, mode, told.get("heading"), offline, past=self.past, area=False)
+            except Exception as e:
+                self._fault("next camera", e)
+                r = None
+            self.next_memo[key] = None if r is None else {
+                "mode": mode, "watch": [c["id"] for c in r["cameras"][:r["watch"]]],
+                "cameras": [{"id": c["id"], "p": round(c["p"], 3)} for c in r["cameras"][:8]], "gone": round(r["gone"], 2)}
+            if len(self.next_memo) > 500:
+                self.next_memo.pop(next(iter(self.next_memo)))
+        return self.next_memo[key]
+
+    def witness(self, case_id, text, run=None):
+        """What a witness said about a case -> way of travelling and direction for next_cameras. Sends only the words,
+        through the claude program (witness.py). The words are not logged."""
+        from .witness import understand
+        with self.lock:
+            case = self.mesh.cases[case_id]
+            last = max(case.trail, key=lambda h: h["last"])["cam"] if case.trail else None
+        got = understand(text, None, self.where.get(last), **({"run": run} if run else {}))
+        with self.lock:
+            self.told[case_id] = {k: v for k, v in got.items() if v is not None}
+            self.log("operator", action="witness_words_sent", case=case_id, characters=len(text))
+        return got
 
     def _open(self, cam_id, tid, reason, tr=None):
         tr = tr or self.cameras[cam_id].tracks[tid]
@@ -627,7 +715,8 @@ class Engine:
                            "where": self._latlon(c.where()),
                            "watch": {b: [round(x) for x in win] for b, win in self.mesh.watching(c).items()},
                            "trail": [hop(h["cam"], h["track"], h) for h in c.trail],
-                           "maybe": [hop(*s) for s in self.mesh.suggestions(c)] if c.status == "tracking" else []}
+                           "maybe": [hop(*s) for s in self.mesh.suggestions(c)] if c.status == "tracking" else [],
+                           "next": self.next_cameras(c), "witness": self.told.get(c.id)}
                           for c in sorted(self.mesh.cases.values(), key=lambda c: (c.status == "tracking", c.id))[-30:]],
             }
 
