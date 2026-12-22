@@ -2,15 +2,15 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { lookAtStills } from "@/lib/claude";
-import { RULES, parseStory, promptFor, type Still } from "@/lib/describe";
+import { RULES, SHEETS, parseStory, promptFor, type Still } from "@/lib/describe";
 import { onThisComputer } from "@/lib/engine";
 
-type Body = { clips: { name: string; seconds: number; stills: { second: number; jpeg: string }[] }[] };
+type Body = { clips: { name: string; seconds: number; stills: { second: number; to: number; jpeg: string }[] }[] };
 
-const MAX_CLIPS = 4, MAX_STILLS = 8, MAX_BYTES = 600_000;
+const MAX_CLIPS = 4, MAX_BYTES = 900_000;
 const refuse = (message: string, status: number) => Response.json({ error: message }, { status });
 
-/** Stills from uploaded clips in, what happened out. Claude reads the stills from a folder of their own, then it goes. */
+/** Contact sheets from uploaded clips in, what happened out. Claude reads the sheets from a folder of their own, then it goes. */
 export async function POST(request: Request) {
   if (!onThisComputer("POST", request.headers.get("host"), request.headers.get("origin"))) return refuse("Only available on this computer.", 403);
   let body: Body;
@@ -22,13 +22,13 @@ export async function POST(request: Request) {
   try {
     const stills: Still[] = [];
     for (const [k, clip] of clips.entries()) {
-      for (const [n, s] of (clip.stills ?? []).slice(0, MAX_STILLS).entries()) {
+      for (const [n, s] of (clip.stills ?? []).slice(0, SHEETS).entries()) {
         const data = typeof s.jpeg === "string" ? s.jpeg.replace(/^data:image\/jpeg;base64,/, "") : "";
         const bytes = Buffer.from(data, "base64");
         if (!bytes.length || bytes.length > MAX_BYTES || bytes[0] !== 0xff || bytes[1] !== 0xd8) continue; // JPEG only
         const file = `clip${k + 1}-${n + 1}.jpg`;
         await writeFile(path.join(folder, file), bytes);
-        stills.push({ clip: k, second: Number(s.second) || 0, file });
+        stills.push({ clip: k, second: Number(s.second) || 0, to: Number(s.to) || 0, file });
       }
     }
     if (!stills.length) return refuse("No pictures could be taken from these clips. Try .mp4 files.", 422);

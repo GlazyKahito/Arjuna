@@ -112,8 +112,9 @@ function Head({ onNew }: { onNew: () => void }) {
   );
 }
 
-/** What Claude saw in the stills of any clips: what happened, how the person looked, and each clip's moment in order. */
-function StoryOverview({ found, onNew }: { found: Found; onNew: () => void }) {
+/** What happened in the clips, in one order for every set of clips: the account, the steps to watch, how the person
+ * looked, and which cameras saw them. */
+function StoryOverview({ found, onNew, cameraName }: { found: Found; onNew: () => void; cameraName?: (k: number) => string }) {
   const { story, problem, clips } = found;
   if (!story) return (
     <main className="report">
@@ -121,29 +122,35 @@ function StoryOverview({ found, onNew }: { found: Found; onNew: () => void }) {
       <section className="report-card" role="alert"><p>{problem ?? "The clips could not be looked at."}</p><p className="muted mt-1">Try again, or try other clips.</p></section>
     </main>
   );
-  const camera = (k: number) => `Camera ${k + 1}${clips[k]?.name ? ` (${clips[k].name})` : ""}`;
+  const camera = cameraName ?? ((k: number) => clips[k]?.name?.trim() || `Camera ${k + 1}`);
+  // Cameras in the order they saw the person, then the ones that did not.
+  const seenOn = [...new Set([...story.moments.map((m) => m.clip), ...story.clips.filter((c) => c.seen).map((c) => c.clip)])];
+  const notSeen = story.clips.filter((c) => !seenOn.includes(c.clip));
+  const { crime } = story;
   return (
     <main className="report">
       <Head onNew={onNew} />
       <section className="report-card report-story" aria-labelledby="summary">
-        <h3 id="summary" className="text-[var(--alert)]">{story.title}</h3>
+        <h3 id="summary" className={cn(crime && "text-[var(--alert)]")}>{story.title}</h3>
         <p className="text-lg">{story.summary}</p>
         <dl className="report-facts mt-3">
-          <dt>Cameras</dt><dd>{story.moments.map((m) => camera(m.clip)).join(", then ")}</dd>
+          {story.place && <><dt>Where</dt><dd>{story.place}</dd></>}
+          {seenOn.length > 0 && <><dt>Seen on</dt><dd>{seenOn.map(camera).join(", then ")}</dd></>}
+          {notSeen.length > 0 && <><dt>Not seen on</dt><dd>{notSeen.map((c) => `${camera(c.clip)}${c.note ? ` (${c.note.replace(/\.$/, "")})` : ""}`).join("; ")}</dd></>}
         </dl>
       </section>
+      <MomentPlayer items={story.moments.map((m) => ({ video: clips[m.clip]?.video ?? null, from: m.from, title: m.title, text: m.text, where: `${camera(m.clip)}, ${filmClock(m.from)} to ${filmClock(m.to)} into the clip` }))} />
       {story.person.length > 0 && (
         <section className="report-card" aria-labelledby="looks">
-          <h3 id="looks">How they looked</h3>
+          <h3 id="looks">How {crime ? "the suspect" : "they"} looked</h3>
           <dl className="report-facts">{story.person.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}</dl>
         </section>
       )}
-      <MomentPlayer items={story.moments.map((m) => ({ video: clips[m.clip]?.video ?? null, from: m.from, title: m.title, text: m.text, where: `${camera(m.clip)}, ${filmClock(m.from)} to ${filmClock(m.to)} into the clip` }))} />
     </main>
   );
 }
 
-/** A short account of what happened, camera by camera. */
+/** The team's campus clips, told the same way as any other clips. */
 function SampleOverview({ report, found, onNew }: { report: Report; found?: Found; onNew: () => void }) {
   const seen = report.suspect?.sightings ?? [];
   if (!seen.length) return found ? <StoryOverview found={found} onNew={onNew} /> : (
@@ -154,30 +161,21 @@ function SampleOverview({ report, found, onNew }: { report: Report; found?: Foun
   );
   // With two clips, the second is him getting away.
   const scenes = seen.length === 2 ? [SCENES[0], SCENES[1]] : SCENES;
-  const items: Item[] = seen.map((x, i) => {
-    const [title, text] = scenes[Math.min(i, scenes.length - 1)];
-    return { video: x.video ?? null, from: x.from, title, text, where: PLACES[i] ? `${PLACES[i].camera}, ${PLACES[i].place}` : `Camera ${i + 1}` };
-  });
-  return (
-    <main className="report">
-      <Head onNew={onNew} />
-      <section className="report-card report-story" aria-labelledby="summary">
-        <h3 id="summary" className="text-[var(--alert)]">Robbery with a stabbing</h3>
-        <p className="text-lg">A man stabbed someone in the back and ran off with their bag. He was then followed across {seen.length} {seen.length === 1 ? "camera" : "cameras"} as he got away.</p>
-        <dl className="report-facts mt-3">
-          <dt>Where</dt><dd>Somaiya Vidyavihar University, Vidyavihar, Mumbai. The attack was on {PLACES[0]?.place ?? "the campus"}.</dd>
-          <dt>Cameras</dt><dd>{PLACES.slice(0, seen.length).map((p) => `${p.camera} (${p.place})`).join(", then ")}</dd>
-        </dl>
-      </section>
-      <section className="report-card" aria-labelledby="looks">
-        <h3 id="looks">How he looked</h3>
-        <dl className="report-facts">
-          {LOOKS.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}
-        </dl>
-      </section>
-      <MomentPlayer items={items} />
-    </main>
-  );
+  const story: ClipStory = {
+    title: "Robbery with a stabbing",
+    crime: true,
+    summary: `A man stabbed someone in the back and ran off with their bag. He was then followed across ${seen.length} ${seen.length === 1 ? "camera" : "cameras"} as he got away.`,
+    place: `Somaiya Vidyavihar University, Vidyavihar, Mumbai. The attack was on ${PLACES[0]?.place ?? "the campus"}.`,
+    person: LOOKS.map(([k, v]) => [k, v]),
+    clips: seen.map((_, k) => ({ clip: k, seen: true, note: "", when: null })),
+    moments: seen.map((x, k) => {
+      const [title, text] = scenes[Math.min(k, scenes.length - 1)];
+      return { clip: k, from: x.from, to: x.to, title, text };
+    }),
+  };
+  const clips = seen.map((x) => ({ name: x.camera, seconds: null, still: null, video: x.video ?? null }));
+  return <StoryOverview found={{ story, problem: null, clips }} onNew={onNew}
+    cameraName={(k) => (PLACES[k] ? `${PLACES[k].camera} (${PLACES[k].place})` : `Camera ${k + 1}`)} />;
 }
 
 /** What was found in clips added in this page: Claude's story, or why there is none, and the clips to play. */

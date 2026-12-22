@@ -50,7 +50,7 @@ export async function* askClaude(rules: string, prompt: string, signal: AbortSig
  * that folder, so the pictures are all it can see.
  */
 export async function lookAtStills(rules: string, prompt: string, folder: string, signal: AbortSignal): Promise<string> {
-  const child = spawn(PROGRAM, ["-p", "--safe-mode", "--tools", "Read", "--strict-mcp-config", "--no-session-persistence", "--no-chrome", "--model", MODEL, "--effort", "low",
+  const child = spawn(PROGRAM, ["-p", "--safe-mode", "--tools", "Read", "--strict-mcp-config", "--no-session-persistence", "--no-chrome", "--model", MODEL, "--effort", "medium",
     "--output-format", "json", "--system-prompt", rules],
   { cwd: folder, stdio: ["pipe", "pipe", "ignore"], signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]) });
   const failed = new Promise<Error | null>((done) => {
