@@ -603,3 +603,20 @@ def test_live_cameras_wait_for_the_slowest(tmp_path):
     (tmp_path / "cameras.json").write_text(json.dumps(text))
     with pytest.raises(RuntimeError, match="at most 5"):
         Engine(tmp_path / "cameras.json")
+
+
+def test_one_vehicle_found_as_car_and_truck_gets_one_number(tmp_path):
+    """The detector keeps a box per class, so one vehicle came twice, with two numbers. A motorbike in front of a bus stays."""
+    bus, bike = ("vehicle", .8, (100, 100, 500, 400)), ("vehicle", .7, (200, 250, 260, 390))
+    e = engine(tmp_path, see=[CAR, ("vehicle", .6, (505, 110, 800, 300)), bus, bike, PERSON])
+    run(e, 3)
+    boxes = e.cameras["A"].boxes
+    assert sorted(tuple(b["box"]) for b in boxes.values()) == sorted([CAR[2], bus[2], bike[2], PERSON[2]])
+
+
+def test_small_vehicles_are_followed_but_not_small_people(tmp_path):
+    """Only 27 to 30% of UA-DETRAC's vehicles are 64 px tall or more. From 32 px they get a number; people still need 64."""
+    far_car, far_person = ("vehicle", .9, (600, 300, 680, 340)), ("person", .9, (900, 300, 920, 350))
+    e = engine(tmp_path, see=[far_car, far_person])
+    run(e, 3)
+    assert [b["box"] for b in e.cameras["A"].boxes.values()] == [far_car[2]]

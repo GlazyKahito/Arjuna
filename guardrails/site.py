@@ -25,8 +25,9 @@ def to_metres(latlon, origin):
 class Ground:
     """Pixel box -> metres on the ground (x east, y north of the site origin) and its uncertainty.
 
-    In a crowd the legs are often hidden, which would put a person metres too far away. So each camera
-    learns how tall a person looks at each spot, and works down from the head when a box is too short."""
+    A box cut off by the bottom of the picture has no feet in it. So each camera learns how tall a person looks at each spot,
+    and works down from the head for those. Boxes that only look short are taken as they are: on WILDTRACK the worked-out
+    feet were metres off where the box's own were within 0.3 m (C6 worst), so a box is trusted unless it is cut."""
 
     def __init__(self, cfg, origin):
         self.H, self.seen, self.tall, self.calls = None, [], None, 0
@@ -66,13 +67,13 @@ class Ground:
             a, b, c = self.tall
             if b < 0.95:
                 foot = (top + a * x + c) / (1 - b)          # where feet belong, given the head
-                if cut or y - top < 0.85 * (foot - top):
+                if cut:
                     y, err, cut = foot, 0.08, False
         if cut:
             return None
         p = self._map(x, y)
         s = float(np.linalg.norm(p - self._map(x, y - err * (y - top))))
-        return (float(p[0]), float(p[1]), max(s, 0.2)) if s < 4 else None
+        return (float(p[0]), float(p[1]), max(s, 0.3)) if s < 4 else None
 
 
 class Site:

@@ -54,8 +54,33 @@ def _overlap(a, b):
 
 
 def big_enough(box, px=64):
-    """Smaller than 64 px tall cannot be recognised again. Typed vehicles are still counted and named down to 32."""
+    """Smaller than 64 px tall cannot be recognised again. Vehicles are still followed down to vehicle_px."""
     return box[3] - box[1] >= px and box[2] - box[0] >= px * 3 // 8
+
+
+def vehicle_px(height):
+    """Smallest vehicle followed, in pixels: 32 in pictures up to 1080 high, more in taller ones, where 32 px is far off and
+    vehicles that small mostly stand in car parks. At 64 only 27-30% of UA-DETRAC's vehicles were followed (eval/traffic_tracking.py)."""
+    return round(32 * max(1, height / 1080))
+
+
+def one_box_each(raw):
+    """The detector may find one vehicle as both car and truck, which made two boxes and two numbers. Keep the surer box
+    where two vehicle boxes overlap by half, or one lies 85% inside the other and is not much smaller (a motorbike in front
+    of a bus stays). People are left alone. raw: [(kind, confidence, box, ...)]"""
+    cars = sorted((r for r in raw if r[0] == "vehicle"), key=lambda r: -r[1])
+    kept = []
+    for r in cars:
+        b = np.array(r[2], float)
+        if kept:
+            k = np.array([x[2] for x in kept], float)
+            w = np.clip(np.minimum(b[2:], k[:, 2:]) - np.maximum(b[:2], k[:, :2]), 0, None).prod(1)
+            a, ka = (b[2:] - b[:2]).prod(), (k[:, 2:] - k[:, :2]).prod(1)
+            small = np.maximum(np.minimum(a, ka), 1)
+            if np.any((w / np.maximum(a + ka - w, 1) > 0.5) | ((w / small > 0.85) & (small >= 0.3 * np.maximum(a, ka)))):
+                continue
+        kept.append(r)
+    return [r for r in raw if r[0] != "vehicle"] + kept
 
 
 class Camera:
@@ -427,10 +452,10 @@ class Engine:
 
     def _place(self, cam, frame, raw):
         h, w = frame.shape[:2]
-        found = []
-        for kind, conf, (x1, y1, x2, y2), *name in raw:
+        found, small = [], vehicle_px(h)
+        for kind, conf, (x1, y1, x2, y2), *name in one_box_each(raw):
             box = x1, y1, x2, y2 = max(x1, 0), max(y1, 0), min(x2, w), min(y2, h)
-            if big_enough(box, 32 if name else 64):
+            if big_enough(box, small if kind == "vehicle" else 64):
                 found.append({"kind": kind, "conf": conf, "box": box, "crop": frame[y1:y2, x1:x2], "emb": None,
                               "ground": None, "type": name[0] if name else None})
         people = [d for d in found if d["kind"] == "person"]
