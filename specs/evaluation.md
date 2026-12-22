@@ -230,6 +230,9 @@ growing after 0.5 s unseen. Most of the gain is the 32 px: at 64 only 44% of UA-
   longer memory (worse), a long memory for vehicles that stood still (no measurable change; would hand a waiting car's
   number to the next car stopping on the same spot).
 - Both label sets leave out some visible vehicles. Use the numbers to compare versions.
+- **Speed:** on VNTraffic's densest pictures (up to 56 vehicles) the camera tracker takes about 40 ms a picture on one core,
+  against 12 ms when it followed vehicles from 64 px only. The four demo cameras are calibrated and use `site.py`, which this
+  does not change; a dense uncalibrated traffic camera at 5 pictures a second is not measured in the whole engine.
 - **Vehicle look calibration, measured but not switched.** On RoundaboutHD's ReID photos (310 real vehicles, 4 cameras, 1,664
   photos), fitted across cameras on half the vehicles: llr = 14.9 * similarity - 7.1 (five other halves: 13.6 to 15.8, -6.4
   to -7.7). On the other half it beats the guess in use (12, -7): log loss 0.187 against 0.233, and on simulated CARLA

@@ -28,9 +28,14 @@ class Tracker:
         self.tracks = {i: k for i, k in self.tracks.items() if t - k["t"] <= LOST_AFTER}
         ids = list(self.tracks)
         cost = np.full((len(ids), len(dets)), 1e3)
-        for a, i in enumerate(ids):
-            for b, d in enumerate(dets):
-                cost[a, b] = self._cost(self.tracks[i], d, t)
+        if ids and dets:        # the same limit as in _cost, for all pairs at once: in dense traffic most pairs are far apart
+            k = [self.tracks[i] for i in ids]
+            p, s = zip(*map(self._pos, dets))
+            far = (np.linalg.norm(np.array(p)[None] - np.array([x["pos"] for x in k])[:, None], axis=2)
+                   * (np.array(s)[None] + np.array([x["scale"] for x in k])[:, None]) / 2
+                   > 0.7 + np.array([TOP_SPEED[x["kind"]] * max(t - x["t"], 1e-3) for x in k])[:, None])
+            for a, b in zip(*np.nonzero(~far)):
+                cost[a, b] = self._cost(k[a], dets[b], t)
         out = [None] * len(dets)
         for a, b in zip(*linear_sum_assignment(cost)) if ids and dets else ():
             if cost[a, b] < 1e3:
@@ -75,7 +80,9 @@ class Tracker:
             sd = 0.3 + 0.8 * min(dt, SETTLED) * (4 if k["n"] == 1 else 0.5)
         cost = 0.5 * (off / sd) ** 2 + 2 * abs(math.log(ratio))
         if k["kind"] == "vehicle":     # cars in a queue are close in metres, but a box rarely overlaps the wrong one's
-            cost -= OVERLAP * _overlap(np.add(k["box"], np.tile(k["vel"] * dt, 2)), d["box"])
+            dx, dy = float(k["vel"][0]) * dt, float(k["vel"][1]) * dt
+            x1, y1, x2, y2 = k["box"]
+            cost -= OVERLAP * _overlap((x1 + dx, y1 + dy, x2 + dx, y2 + dy), d["box"])
         if d["emb"] is not None and k["emb"] is not None:
             slope, offset = self.calibration[k["kind"]]
             cost -= np.clip(slope * float(k["emb"] @ d["emb"]) + offset, -8, 5)
