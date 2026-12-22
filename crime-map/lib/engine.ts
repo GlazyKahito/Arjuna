@@ -18,12 +18,29 @@ export type EngineState = {
   film: { playing: boolean; done: boolean; length: number; names: Record<string, string>; offences: Record<string, string> } | null;
   cameras: EngineCamera[]; cases: Case[]; alerts: EngineAlert[];
   faults: { part: string; error: string; count: number }[];
+  /** The look through the uploaded clips for the person described. null before any. */
+  analysis?: Analysis | null;
 };
+
+/** One camera that saw the suspect. from, to: seconds into that clip. sure: the re-identification model's estimate that it
+ * is the same person; by: whether this sighting was picked by the description or matched to it by appearance. */
+export type ReportSighting = { camera: string; cam: string; track: number; from: number; to: number; sure: number; by: "description" | "scene" | "appearance"; way: string; photo: string | null; still: string | null; /** The clip, to play in the page. */ video?: string | null };
+export type Report = {
+  offence: string; description: string; people: number; cameras: string[];
+  /** scores: per camera name, 0 to 1, from the UCF-Crime model. flagged: the clip it rates highest, if any is 0.1 or more. */
+  crime: { available: boolean; scores: Record<string, number | null>; flagged: string | null };
+  /** picked: by the description, or as the person on the clip the crime model flagged ("scene"). fit: SigLIP's estimate that
+   * the words describe them, null without a description. wears: colours read from the pictures. bag: one seen on or beside them. */
+  suspect: { picked: "description" | "scene"; fit: number | null; wears: { top?: string; bottoms?: string }; bag: boolean; sightings: ReportSighting[]; not_seen: string[]; on_flagged: boolean | null } | null;
+  others: { camera: string; fit: number | null; photo: string }[];
+};
+export type Analysis = { status: "running" | "done" | "failed"; step: string; share: number; report: Report | null; error: string | null };
+export const DESCRIPTION_MAX = 300;
 
 const ID = "[\\w-]+";
 const ALLOWED: Record<string, RegExp> = {
-  GET: new RegExp(`^(state|next|view/${ID}|crop/${ID}/\\d+)$`),
-  POST: new RegExp(`^(mark/${ID}|cases/\\d+/(judge|close|offence)|alerts/\\d+|errors/acknowledge|film/(play|pause|restart|use)|next/learn|witness|clips/[1-4])$`),
+  GET: new RegExp(`^(state|view/${ID}|crop/${ID}/\\d+|analysis/(photo|still)/${ID}/\\d+)$`),
+  POST: new RegExp(`^(mark/${ID}|cases/\\d+/(judge|close|offence)|alerts/\\d+|errors/acknowledge|film/(play|pause|restart|use)|clips/[1-4])$`),
 };
 
 /** Only what the demo page needs is passed on. */
@@ -59,44 +76,23 @@ export const clipLength = (seconds: number | null) => (seconds === null || !Numb
  * Other pages open in the same browser must not be able to press its buttons.
  */
 export function fromOwnPage(method: string, host: string | null, origin: string | null): boolean {
+  if (onThisComputer(method, host, origin)) return true;
+  // Shared online: PUBLIC_HOSTS lists the site's own addresses, or endings such as ".trycloudflare.com".
+  // The site then asks for SITE_PASSWORD (proxy.ts) before anything reaches here.
+  if (!host || !process.env.SITE_PASSWORD || !publicHost(host)) return false;
+  return method === "GET" || origin === `https://${host}`;
+}
+
+/** Only someone at this computer: the chat runs on the owner's own Claude login. */
+export function onThisComputer(method: string, host: string | null, origin: string | null): boolean {
   if (!host || !/^(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/.test(host)) return false;
   return method === "GET" || origin === `http://${host}`;
 }
 
-/** How somebody gets about, as the engine's predictor calls it. */
-export const MODES = [["walk", "On foot"], ["bicycle", "Bicycle"], ["vehicle", "Motorcycle or car"]] as const;
-export type Mode = (typeof MODES)[number][0];
-export type NextCamera = { id: string; p: number; metres: number; from: number; to: number };
-export type Prediction = {
-  cameras: NextCamera[]; gone: number;
-  /** Streets where they may be now: longitude, latitude, weight. */
-  area: [number, number, number][];
-  trail: [number, number][][];
-  /** Metres a second between the last two sightings, whether that is a speed this mode can have, and what is used. */
-  measured: number | null; believed: boolean; speed: number; heading: number | null;
-  /** Confirmed trips from this camera that were counted. Those in another direction count for less. */
-  learned: number;
-  /** Watch this many, from the top: they held the right camera about 9 times in 10 when tested. */
-  watch: number;
-};
-/** left: compass degrees somebody saw them leave in. */
-export type Seen = { cam: string; at: number; left?: number | null };
-/** What the engine made of a witness's words. null: not said. */
-export type Said = { mode: Mode | null; heading: number | null; towards: string | null; place: string | null; ago: number | null };
-
-/** The trip as the engine learns it: from, to, seconds, direction. */
-export const legsOf = (seen: Seen[]): [string, string, number, number | null][] =>
-  seen.slice(1).map((s, i) => [seen[i].cam, s.cam, s.at - seen[i].at, seen[i].left ?? null]);
-
-export const nextUrl = (seen: Seen[], waited: number, mode: Mode, heading: number | null) =>
-  `next?${new URLSearchParams({ seen: seen.map((s) => `${s.cam}@${s.at}`).join(","), waited: String(waited), mode, ...(heading === null ? {} : { heading: String(heading) }) })}`;
-
-/** When to look, counted from now. Both ends in seconds after the last sighting. */
-export function lookFor(c: Pick<NextCamera, "from" | "to">, waited: number): string {
-  const minutes = (s: number) => Math.max(0, Math.round((s - waited) / 60));
-  const [a, b] = [minutes(c.from), minutes(c.to)];
-  if (c.to <= waited) return "Should have passed already";
-  return b === 0 ? "Any moment now" : a === 0 ? `Now, up to ${b} min` : a === b ? `In about ${a} min` : `In ${a} to ${b} min`;
+function publicHost(host: string): boolean {
+  const name = host.toLowerCase();
+  return (process.env.PUBLIC_HOSTS ?? "").split(",").map((h) => h.trim().toLowerCase()).filter(Boolean)
+    .some((h) => (h.startsWith(".") ? name.endsWith(h) && name.length > h.length : name === h));
 }
 
 /** Words, not a percentage: the engine's own estimates have been too confident on film. */

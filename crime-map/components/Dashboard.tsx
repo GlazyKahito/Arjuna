@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, t
 import { answer, crimeText, type Facts } from "@/lib/answer";
 import { readQuestion, type Found, type Show } from "@/lib/ask";
 import type { Camera } from "@/lib/cameras";
+import { CASE_CAMERAS } from "@/lib/clip-beats";
 import { CITY, CITY_BOUNDS, GROUPS, HEAT_RAMP, MAP_BOUNDS, PLACE, RADII, STREET_RAMP } from "@/lib/config";
 import { clockAt, longDate, shortDate, toDay } from "@/lib/dates";
 import { FIELDS, FIRST, START, newest, onStreet, passes, type Field, type FilterState } from "@/lib/filters";
@@ -47,6 +48,7 @@ const NO_POINTS: LngLat[] = [];
 const NO_STATIONS: Station[] = [];
 const NO_CAMERAS: Camera[] = [];
 const NO_IDS: string[] = [];
+const NO_WITNESSES: ReadonlySet<string> = new Set();
 /** Suspects shown moving on the main map. */
 const TRACKED = 4;
 const NOWHERE: Place = { street: "", stretch: null, area: "", ward: "" };
@@ -197,7 +199,9 @@ export default function Dashboard() {
       getJson<Camera[]>("/geo/cameras.json", signal),
       getJson<{ roads: number[][]; landmarks: Landmark[] }>("/geo/vidyavihar.json", signal),
     ]).then(
-      ([streets, stations, dataset, cameras, { roads, landmarks }]) => {
+      ([streets, stations, dataset, mapped, { roads, landmarks }]) => {
+        // The campus cameras that see the staged case, beside the ones from OpenStreetMap.
+        const cameras: Camera[] = [...mapped, ...CASE_CAMERAS.map(({ id, lng, lat, bearing, type }) => ({ id, lng, lat, bearing, type }))];
         const locator = new Locator(streets);
         setGeo({ locator, stations, cameras, landmarks, network: new StreetNetwork(roads) });
         setFeed(dataset);
@@ -539,6 +543,23 @@ export default function Dashboard() {
   const playback = open && replay?.id === open.id ? replay.playback : atRest;
   const step = open && reached?.id === open.id ? reached.step : 0;
   const seenBy = useMemo(() => track?.events.flatMap((e) => e.camera ?? []) ?? NO_IDS, [track]);
+  // Every camera that saw a suspect of an incident on the map, so each one the cases mention is in sight. Working out
+  // all the movements takes a second or two, so it runs in short turns that leave the page free, and each is kept.
+  const [witnesses, setWitnesses] = useState<ReadonlySet<string>>(NO_WITNESSES);
+  useEffect(() => {
+    const list = shown.filter(hasPoint);
+    const found = new Set<string>();
+    let next = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const turn = () => {
+      const until = performance.now() + 12;
+      while (next < list.length && performance.now() < until) for (const e of trackOf(list[next++])?.events ?? []) if (e.camera) found.add(e.camera);
+      if (next < list.length) timer = setTimeout(turn, 0);
+      else setWitnesses((old) => (old.size === found.size && [...found].every((id) => old.has(id)) ? old : found));
+    };
+    timer = setTimeout(turn, 0);
+    return () => clearTimeout(timer);
+  }, [shown, trackOf]);
   const running = playback.mode === "playing";
   /** How far into the clip of its step the replay is. A step that is only being looked at plays over and over. */
   const secondNow = useCallback(() => (running ? second.current : null), [running]);
@@ -721,6 +742,7 @@ export default function Dashboard() {
                     stations={showStations ? geo.stations : NO_STATIONS}
                     cameras={showCameras ? geo.cameras : NO_CAMERAS}
                     seenBy={seenBy}
+                    witnesses={showCameras ? witnesses : NO_WITNESSES}
                     tracking={tracking}
                     tilted={tilted}
                     mode={view === "table" ? "incidents" : view}
@@ -868,7 +890,7 @@ export default function Dashboard() {
                       {simulated ? <CameraView key={camera.id} camera={camera} /> : <p className="muted mt-3">No video feed is connected.</p>}
                       <dl className="facts mt-3">
                         <dt>Source</dt>
-                        <dd>{camera.osm ? <a className="link" href={`https://www.openstreetmap.org/${camera.osm}`} target="_blank" rel="noreferrer">Real, mapped on OpenStreetMap <ExternalLink className="inline size-3" /></a> : "Placeholder for this demo"}</dd>
+                        <dd>{camera.osm ? <a className="link" href={`https://www.openstreetmap.org/${camera.osm}`} target="_blank" rel="noreferrer">Real, mapped on OpenStreetMap <ExternalLink className="inline size-3" /></a> : camera.type === "campus" ? "Campus camera on the staged case" : "Placeholder for this demo"}</dd>
                         {camera.type && <><dt>Type</dt><dd className="first-letter:uppercase">{camera.type}{camera.mount && `, on a ${camera.mount}`}{camera.indoor && ", indoors"}</dd></>}
                         {camera.operator && <><dt>Operator</dt><dd>{camera.operator}</dd></>}
                         {camera.bearing !== undefined && <><dt>Faces</dt><dd className="num">{camera.bearing}° from north</dd></>}

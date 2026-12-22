@@ -100,7 +100,7 @@ export function FilterBar({ filters: f, ranked, stages, groupCounts, counted, im
   const period: Choice = {
     name: "Period", value: f.latest ? `latest${f.latest}` : String(f.days),
     pick: (v) => onChange(v.startsWith("latest") ? { latest: Number(v.slice(6)), days: START.days } : { days: Number(v), latest: 0 }),
-    options: [...(imported ? [] : [{ value: "latest6", label: "Latest 6" }]), ...[...new Set([...RANGES, f.days])].filter(Boolean).sort((a, b) => a - b).map((r) => ({ value: String(r), label: `Last ${r} days` })), ...(imported ? [{ value: "0", label: "All dates" }] : [])],
+    options: [...(imported ? [] : [{ value: "latest1", label: "Latest case" }, { value: "latest6", label: "Latest 6" }]), ...[...new Set([...RANGES, f.days])].filter(Boolean).sort((a, b) => a - b).map((r) => ({ value: String(r), label: `Last ${r} days` })), ...(imported ? [{ value: "0", label: "All dates" }] : [])],
   };
   const offence: Choice = { name: "Offence", value: f.offence, options: list("offence"), pick: (v) => onChange({ offence: v, groups: START.groups }) };
   const time: Choice = {

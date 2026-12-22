@@ -44,3 +44,26 @@ export async function* askClaude(rules: string, prompt: string, signal: AbortSig
     await rm(empty, { recursive: true, force: true });
   }
 }
+
+/**
+ * Asks the `claude` program to look at the pictures in `folder` and answer once. It may only read files, and runs in
+ * that folder, so the pictures are all it can see.
+ */
+export async function lookAtStills(rules: string, prompt: string, folder: string, signal: AbortSignal): Promise<string> {
+  const child = spawn(PROGRAM, ["-p", "--safe-mode", "--tools", "Read", "--strict-mcp-config", "--no-session-persistence", "--no-chrome", "--model", MODEL, "--effort", "low",
+    "--output-format", "json", "--system-prompt", rules],
+  { cwd: folder, stdio: ["pipe", "pipe", "ignore"], signal: AbortSignal.any([signal, AbortSignal.timeout(180_000)]) });
+  const failed = new Promise<Error | null>((done) => {
+    child.on("error", (e: NodeJS.ErrnoException) => done(e.code === "ENOENT" ? new Error("The claude program is not installed on this computer.") : e));
+    child.on("close", () => done(null));
+  });
+  child.stdin.on("error", () => { /* It stopped before reading everything. The reason comes from `failed`. */ });
+  child.stdin.end(prompt);
+  let out = "";
+  for await (const chunk of child.stdout) out += chunk;
+  const error = await failed;
+  let result;
+  try { result = JSON.parse(out); } catch { throw error ?? new Error("Claude gave no answer. Run `claude` in a terminal to check that it is logged in."); }
+  if (result.is_error || typeof result.result !== "string") throw new Error(typeof result.result === "string" && result.result ? result.result : "Claude could not answer.");
+  return result.result;
+}

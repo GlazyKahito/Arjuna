@@ -1,6 +1,6 @@
 "use client";
 
-import { Cctv, Map as MapIcon, PanelLeft, Route, SquarePen } from "lucide-react";
+import { Cctv, Map as MapIcon, PanelLeft, SquarePen } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { PLACE } from "@/lib/config";
@@ -34,7 +34,6 @@ export function MenuButton() {
 const PAGES = [
   { id: "map", href: "/", label: "Crime map", icon: MapIcon },
   { id: "demo", href: "/demo", label: "Camera demo", icon: Cctv },
-  { id: "predict", href: "/predict", label: "Next camera", icon: Route },
 ] as const;
 
 type Props = {

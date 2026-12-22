@@ -51,7 +51,7 @@ export function CameraView({ camera }: { camera: Camera }) {
         <Button variant="outline" size="sm" className="rounded-full" disabled={back >= KEPT} onClick={() => go(back + 60)}>−1 min</Button>
         <Button variant={live ? "secondary" : "outline"} size="sm" className="ml-auto rounded-full" aria-pressed={live} onClick={() => { setHeld(null); setBehind(0); }}><b className="live-dot" /> Live</Button>
       </div>
-      <p className="muted mt-2">{real ? "No real camera is connected. This is real street footage from elsewhere, with people and vehicles blurred." : "No real camera is connected, and no footage has been made for this view."}</p>
+      <p className="muted mt-2">{camera.id.startsWith("SVU-") ? "Campus camera on the staged case. The footage was filmed by our team; the boxes are our tracking model." : real ? "No real camera is connected. This is real street footage from elsewhere, with people and vehicles blurred." : "No real camera is connected, and no footage has been made for this view."}</p>
     </div>
   );
 }

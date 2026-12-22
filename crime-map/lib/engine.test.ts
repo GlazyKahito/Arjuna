@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { allowed, backToBack, CLIP_GAP_S, CLIP_KINDS, clipLength, filmClock, fromOwnPage, isUpload, kindOf, legsOf, lookFor, nextUrl, sureness } from "./engine.ts";
+import { allowed, backToBack, CLIP_GAP_S, CLIP_KINDS, clipLength, filmClock, fromOwnPage, isUpload, kindOf, sureness } from "./engine.ts";
 
 test("only the addresses the demo page needs are passed on", () => {
   for (const p of ["state", "view/G436", "crop/G341/73"]) assert.ok(allowed("GET", p.split("/")), p);
@@ -36,23 +36,8 @@ test("only this computer and this site's own page may use the engine", () => {
   assert.ok(!fromOwnPage("POST", "localhost:3000", null));
 });
 
-test("when to look at a camera", () => {
-  assert.equal(lookFor({ from: 120, to: 480 }, 0), "In 2 to 8 min");
-  assert.equal(lookFor({ from: 120, to: 480 }, 180), "Now, up to 5 min");
-  assert.equal(lookFor({ from: 120, to: 480 }, 600), "Should have passed already");
-  assert.equal(lookFor({ from: 100, to: 130 }, 0), "In about 2 min");
-});
-
-test("the question put to the predictor", () => {
-  assert.equal(nextUrl([{ cam: "CAM-001", at: 0 }, { cam: "CAM-002", at: 90 }], 60, "walk", null), "next?seen=CAM-001%400%2CCAM-002%4090&waited=60&mode=walk");
-  assert.ok(nextUrl([{ cam: "CAM-001", at: 0 }], 0, "vehicle", 90).endsWith("&heading=90"));
-  assert.ok(allowed("GET", ["next"]) && !allowed("POST", ["next"]));
-});
-
-test("a trip to learn from, with the direction they left each camera in", () => {
-  assert.deepEqual(legsOf([{ cam: "A", at: 0, left: 90 }, { cam: "B", at: 60 }, { cam: "C", at: 200, left: 10 }]), [["A", "B", 60, 90], ["B", "C", 140, null]]);
-  assert.deepEqual(legsOf([{ cam: "A", at: 0 }]), []);
-  for (const p of ["next/learn", "witness"]) assert.ok(allowed("POST", p.split("/")) && !allowed("GET", p.split("/")), p);
+test("Next camera is gone: its engine routes are refused", () => {
+  for (const [m, p] of [["GET", "next"], ["POST", "next/learn"], ["POST", "witness"]] as const) assert.ok(!allowed(m, p.split("/")), p);
 });
 
 test("words and clock", () => {

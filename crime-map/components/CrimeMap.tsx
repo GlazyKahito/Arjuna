@@ -28,6 +28,8 @@ type Props = {
   cameras: Camera[];
   /** Cameras that saw the suspect being replayed. */
   seenBy: string[];
+  /** Cameras that saw the suspect of any incident on the map, so the places the cases rest on are in sight. */
+  witnesses: ReadonlySet<string>;
   /** While one suspect's movements are shown, the other incidents are hidden. */
   tracking: boolean;
   /** Leans the map over and raises the buildings. */
@@ -54,8 +56,8 @@ type Props = {
 
 /** From this zoom the map stops merging neighbours and marks each scene. */
 const STREET_ZOOM = 14;
-/** Real cameras show at every zoom, and so does one that saw the suspect. */
-const CAMERAS_NEAR: maplibregl.FilterSpecification = [">=", ["zoom"], ["case", ["any", ["get", "real"], ["get", "seen"]], 11, 15]];
+/** Real cameras show at every zoom, and so does one that saw a suspect of an incident on the map. */
+const CAMERAS_NEAR: maplibregl.FilterSpecification = [">=", ["zoom"], ["case", ["any", ["get", "real"], ["get", "seen"], ["get", "witness"]], 11, 15]];
 /** Room for the controls that lie over the map. */
 const FRAME = { top: 48, right: 36, bottom: 36, left: 24 };
 const EMPTY: GeoJSON.FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -214,7 +216,7 @@ function cameraBadge(fill: string, ink: string, off = false): ImageData {
 }
 
 export default function CrimeMap(props: Props) {
-  const { incidents, streets, stretchCounts, stations, cameras, seenBy, tracking, tilted, mode, selected, pin, placing, focus } = props;
+  const { incidents, streets, stretchCounts, stations, cameras, seenBy, witnesses, tracking, tilted, mode, selected, pin, placing, focus } = props;
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const [failed, setFailed] = useState(false);
@@ -364,9 +366,10 @@ export default function CrimeMap(props: Props) {
         id: "cameras", type: "symbol", source: "cameras", minzoom: 11,
         layout: {
           "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-ignore-placement": true,
-          "icon-size": ["interpolate", ["linear"], ["zoom"], 12, ["case", ["get", "real"], 0.4, 0.3], 14.5, ["case", ["get", "real"], 0.62, 0.48], 17, 0.95],
+          // The campus cameras of the staged case stay large, so each place he is seen shows its camera.
+          "icon-size": ["interpolate", ["linear"], ["zoom"], 12, ["case", ["get", "campus"], 0.6, ["any", ["get", "real"], ["get", "witness"]], 0.4, 0.3], 14.5, ["case", ["get", "campus"], 1, ["any", ["get", "real"], ["get", "witness"]], 0.62, 0.48], 17, ["case", ["get", "campus"], 1.2, 0.95]],
           // Real cameras lie over placeholders.
-          "symbol-sort-key": ["case", ["get", "real"], 1, 0],
+          "symbol-sort-key": ["case", ["get", "campus"], 2, ["get", "real"], 1, 0],
         },
         paint: { "icon-opacity": ["case", ["get", "dim"], 0.45, 1] },
         // Placeholders would cover the neighbourhood, so they wait until a street fills the screen.
@@ -476,9 +479,9 @@ export default function CrimeMap(props: Props) {
     if (!map) return;
     const seen = new Set(seenBy);
     const set = (id: string, features: GeoJSON.Feature[]) => (map.getSource(id) as maplibregl.GeoJSONSource).setData(collection(features));
-    set("cameras", cameras.map((c) => point(c, { id: c.id, real: Boolean(c.osm), seen: seen.has(c.id), dim: tracking && !seen.has(c.id), icon: c.osm ? "camera-real" : c.online === false ? "camera-off" : "camera-placeholder" })));
+    set("cameras", cameras.map((c) => point(c, { id: c.id, campus: c.type === "campus", real: Boolean(c.osm) || c.type === "campus", seen: seen.has(c.id), witness: witnesses.has(c.id), dim: tracking && !seen.has(c.id), icon: c.osm || c.type === "campus" ? "camera-real" : c.online === false ? "camera-off" : "camera-placeholder" })));
     set("views", cameras.flatMap((c) => (c.bearing === undefined || c.online === false ? [] : [{ type: "Feature" as const, geometry: { type: "Polygon" as const, coordinates: [viewOf(c, c.bearing)] }, properties: { seen: seen.has(c.id) } }])));
-  }, [map, cameras, seenBy, tracking]);
+  }, [map, cameras, seenBy, witnesses, tracking]);
 
   useEffect(() => {
     if (!map) return;

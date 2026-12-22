@@ -22,6 +22,8 @@ HERE = Path(__file__).resolve().parent.parent
 SRC, OUT = HERE / ".footage-src", HERE / "public" / "footage"
 REPO = "https://huggingface.co/datasets/mteb/ucf-crime/resolve/main/"
 # The smallest annotated test videos of each kind, so the download stays small.
+# Checked frame by frame: these carry "subscribe" cards, site watermarks or forum branding, or are cut from several cameras.
+BAD = {"fighting018", "shoplifting028", "stealing019", "shoplifting031", "burglary092", "fighting033", "arrest024", "arrest007", "stealing058"}
 TAKE = {"Stealing": 4, "Shoplifting": 5, "Burglary": 6, "Robbery": 5, "Vandalism": 3, "Fighting": 3, "Arrest": 3}
 BEFORE, AFTER, LONGEST = 3, 25, 75
 W = 640
@@ -115,6 +117,9 @@ if __name__ == "__main__":
     known.setdefault("credits", {})["ucf"] = CREDIT
     for name, kind, a0, a1, b0, b1, path, _ in chosen:
         done = "ucf-" + name.replace("_x264.mp4", "").lower()
+        if done[4:] in BAD:
+            known["clips"].pop(done, None)
+            continue
         if done in known["clips"] and (OUT / f"{done}.mp4").exists():
             continue
         stem, clip = make(model, name, kind, a0, a1, b0, b1, path)

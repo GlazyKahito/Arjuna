@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { RULES, countFor, promptFor, readMessages, recordsText } from "@/lib/chat";
 import { askClaude } from "@/lib/claude";
-import { fromOwnPage } from "@/lib/engine";
+import { onThisComputer } from "@/lib/engine";
 import { Locator, type LngLat } from "@/lib/geo";
 import { loadDataset } from "@/lib/source";
 import { namesIn, sightingsOf, timelineOf, withTimelines } from "@/lib/timeline";
@@ -34,7 +34,7 @@ let loaded: ReturnType<typeof load> | undefined;
 export async function POST(request: Request) {
   const refuse = (error: string, status: number) => Response.json({ error }, { status });
   // It runs a program on this computer and uses its owner's Claude plan.
-  if (!fromOwnPage("POST", request.headers.get("host"), request.headers.get("origin"))) return refuse("Only available on this computer.", 403);
+  if (!onThisComputer("POST", request.headers.get("host"), request.headers.get("origin"))) return refuse("Only available on this computer.", 403);
   const body = await request.text();
   if (body.length > 1_000_000) return refuse("This chat is too long. Start a new one.", 413);
   let messages;

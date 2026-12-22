@@ -1,6 +1,7 @@
 import type { Camera } from "./cameras.ts";
 import type { LngLat, Locator, Station } from "./geo.ts";
 import { distance, nearestStations } from "./geo.ts";
+import { BEATS, clipFor } from "./clip-beats.ts";
 import type { Incident } from "./types.ts";
 
 /** What happens in a step. lib/real-footage.ts picks the part of a real video for it. */
@@ -243,7 +244,10 @@ export function simulateTrack(incident: Incident & LngLat, around: Surroundings)
   const { network, stations, cameras } = around;
   const random = seeded(incident.id);
   const scene: LngLat = { lng: incident.lng, lat: incident.lat };
-  const { steps, leaves } = SCENES[incident.offence] ?? FALLBACK;
+  const { steps: written, leaves } = SCENES[incident.offence] ?? FALLBACK;
+  // A case that plays a real clip says what the clip shows, moment by moment, so the words match the video.
+  const clip = clipFor(incident.offence, incident.id);
+  const steps: typeof written = clip ? BEATS[clip].steps.map(([, , title, detail], i) => [title, detail, written[Math.min(i, written.length - 1)][2]]) : written;
   const [pace, reach] = PACE[leaves];
   const path = network.route(scene, reach * (0.8 + random() * 0.4), random);
   const place = (at: LngLat) => placeName(at, around) || incident.street;
@@ -260,6 +264,20 @@ export function simulateTrack(incident: Incident & LngLat, around: Surroundings)
   const facing = (i: number) => degrees(path[Math.max(0, Math.min(i, path.length - 2))], path[Math.min(i + 1, path.length - 1)]);
   const still = (shot: StillShot, i: number, source = "Shop camera", camera?: LngLat): Still => ({ shot, source, camera, heading: facing(i), leaves, pillion: /snatching/i.test(incident.offence), changed: look.changes });
 
+  const spots = clip ? BEATS[clip].spots : undefined;
+  if (clip && spots) {
+    // One camera after another across the campus: each step is where that camera sees the attacker, a few minutes apart.
+    // The first camera is at the scene itself.
+    const at = spots.map(([lng, lat], k) => (k ? { lng, lat } : scene));
+    const out: Track["points"] = [];
+    let m = 0;
+    at.forEach((p, i) => { if (i) m += Math.max(2, distance(at[i - 1], p) / PACE["on foot"][0]); out.push([p.lng, p.lat, m]); });
+    const events: TrackEvent[] = BEATS[clip].steps.map(([, , title, detail], k) => (
+      { minute: out[k][2], title, detail, at: at[k], street: spots[k][2], camera: `SVU-CAM-${k + 1}`, still: still("take", 0, `SVU-CAM-${k + 1}`, at[k]) }
+    ));
+    const end = at[at.length - 1];
+    return { points: out, events, look, live: incident.detected ? [] : network.route(end, 2500, random, end) };
+  }
   const points: Track["points"] = [];
   const events: TrackEvent[] = steps.map(([title, detail, shot], i) => ({ minute: i * 2, title, detail, at: scene, street: incident.street || place(scene), still: still(shot, 0) }));
   let minute = events[events.length - 1].minute + 1;
@@ -301,7 +319,7 @@ export function simulateTrack(incident: Incident & LngLat, around: Surroundings)
   const end = path[path.length - 1];
   if (incident.detected) {
     const [{ station }] = nearestStations(end, stations, 1);
-    events.push({ minute, title: "Suspect detained", detail: `Stopped by officers from ${station.name} police station.`, at: end, street: place(end), still: still("detained", path.length - 2, "Body camera") });
+    events.push({ minute, title: "Suspect detained", detail: `Taken to the ground and held by officers from ${station.name} police station.`, at: end, street: place(end), still: still("detained", path.length - 2, "Body camera") });
   } else {
     events.push({ minute, title: "Last confirmed sighting", detail: "Seen by a beat officer. Tracking continues.", at: end, street: place(end), still: still("move", path.length - 2, "Body camera") });
   }

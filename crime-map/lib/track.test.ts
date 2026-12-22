@@ -70,14 +70,15 @@ test("every step has an image, from the camera that saw it, with the same clothe
 test("only a suspect still at large has a live position", () => {
   for (const { i, track } of tracks) {
     assert.equal(liveAt(track, 30) === null, i.detected, i.id);
-    assert.equal(track.events.at(-1)!.title, i.detected ? "Suspect detained" : "Last confirmed sighting");
+    if (!track.events.at(-1)!.title.startsWith("Camera ")) assert.equal(track.events.at(-1)!.title, i.detected ? "Suspect detained" : "Last confirmed sighting");
   }
 });
 
 test("a camera sighting happens only on a camera that is outdoors and not offline", () => {
   let sightings = 0;
   for (const { track } of tracks) for (const [n, e] of track.events.entries()) {
-    if (!e.camera) continue;
+    // The staged case is seen by its own campus cameras from the start, the attack included.
+    if (!e.camera || e.camera.startsWith("SVU-")) continue;
     assert.ok(track.events.slice(0, n).some((x) => x.title.startsWith("Leaves by") || x.title === "Leaves on foot"), "seen before leaving");
     sightings++;
     const camera = cameras.find((c) => c.id === e.camera)!;
