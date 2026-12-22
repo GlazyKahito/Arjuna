@@ -23,6 +23,9 @@ const NEAR_STATIONS = [
   [72.9125, 19.0895], // north-west of it, inside the map
 ];
 
+/** What the six newest become, where they are not a daytime theft or house-breaking already. */
+const NEWEST = ["Theft", "House-breaking", "Theft", "House-breaking", "Theft", "Theft"];
+
 /** [offence, incidents, share detected]. Sexual offences are left out, because a mapped point can identify a victim. */
 const OFFENCES: [string, number, number][] = [
   ["Theft", 118, 0.45],
@@ -100,8 +103,29 @@ export function sampleDataset(streets: StreetData, stations: Station[]): Dataset
   );
 
   incidents.sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`));
-  // The newest crimes are spread out so the first screen reads easily: the latest chain snatching
-  // on the road beside Somaiya campus, and the five newest after it around two Ghatkopar police stations.
+  // The six newest are daytime thefts and house-breakings, as real CCTV of those kinds of crime
+  // plays for them (lib/real-footage.ts). Each takes the offence, time and outcome of an older daytime one of that kind, which takes
+  // theirs, so every count, hour and detected share stays as it was.
+  const swapped = new Set<(typeof incidents)[number]>();
+  const daytime = (i: (typeof incidents)[number]) => (i.time ?? "") >= "08:00" && (i.time ?? "") < "15:30";
+  const newestFirst = () => incidents.sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`));
+  // An earlier time can let others of the same day overtake, so it goes round until the six newest fit.
+  const fits = (i: (typeof incidents)[number]) => NEWEST.includes(i.offence) && daytime(i);
+  for (let round = 0; round < 20 && !incidents.slice(0, NEWEST.length).every(fits); round++) {
+    NEWEST.forEach((offence, k) => {
+      const newest = incidents[k];
+      if (fits(newest)) return;
+      const other = incidents.find((i, at) => at >= NEWEST.length && !swapped.has(i) && i.offence === offence && daytime(i) && i.date !== newest.date);
+      if (!other) return;
+      swapped.add(other);
+      const { offence: o, group: g, time: t, detected: d } = newest;
+      Object.assign(newest, { offence: other.offence, group: other.group, time: other.time, detected: other.detected });
+      Object.assign(other, { offence: o, group: g, time: t, detected: d });
+    });
+    newestFirst();
+  }
+  // They are spread out so the first screen reads easily: the newest theft on the road beside Somaiya campus,
+  // and the five after it around two Ghatkopar police stations.
   const near = (p: number[], to: number[]) => Math.hypot((p[0] - to[0]) * Math.cos((to[1] * Math.PI) / 180), p[1] - to[1]);
   // Every street, as Pant Nagar police station is just east of the area the rest are drawn from; the spots stay inside it.
   const points = streets.stretches.flatMap(([, , , line]) => Array.from({ length: line.length / 2 }, (_, k) => [line[2 * k], line[2 * k + 1]]));
@@ -109,9 +133,9 @@ export function sampleDataset(streets: StreetData, stations: Station[]): Dataset
     const [lng, lat] = points.reduce((best, p) => (near(p, to) < near(best, to) ? p : best));
     Object.assign(incident, { lng, lat, station: nearestStations({ lng, lat }, stations, 1)[0].station.name });
   };
-  const snatching = incidents.find((i) => i.offence === "Chain snatching");
-  if (snatching) move(snatching, CAMPUS);
-  incidents.filter((i) => i !== snatching).slice(0, NEAR_STATIONS.length).forEach((incident, k) => move(incident, NEAR_STATIONS[k]));
+  const [first, ...rest] = incidents.slice(0, NEWEST.length);
+  move(first, CAMPUS);
+  rest.forEach((incident, k) => move(incident, NEAR_STATIONS[k]));
 
   return {
     incidents: incidents.map((incident, i) => {
