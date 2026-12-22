@@ -49,6 +49,8 @@ export type Prediction = {
   measured: number | null; believed: boolean; speed: number; heading: number | null;
   /** Confirmed trips from this camera that were counted. Those in another direction count for less. */
   learned: number;
+  /** Watch this many, from the top: they held the right camera about 9 times in 10 when tested. */
+  watch: number;
 };
 /** left: compass degrees somebody saw them leave in. */
 export type Seen = { cam: string; at: number; left?: number | null };

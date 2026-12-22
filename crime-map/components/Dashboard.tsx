@@ -382,12 +382,9 @@ export default function Dashboard() {
     const r = readQuestion(question, { places, offences: names.offences, cases: names.cases });
     const found = r.caseNumber && incidents.find((i) => i.caseNumber === r.caseNumber);
     if (found) { setNotice(null); openCase(found); return true; }
+    if (r.cannot) { setNotice({ text: r.cannot, bad: true }); return false; }
     if (!r.understood) {
       setNotice({ text: "That did not match anything. Name a crime, a place, a time or a case number.", bad: true });
-      return false;
-    }
-    if (r.negated) {
-      setNotice({ text: "Leaving something out is not possible yet. Ask for what you want to see instead.", bad: true });
       return false;
     }
     const station = r.place?.kind === "Police station" ? r.place.name : "";
@@ -403,13 +400,18 @@ export default function Dashboard() {
     const short = next.days > data.days;
     if (short) next.days = data.days;
     const scope: Scope = { filters: next, pin: r.place?.kind === "Landmark" ? landmark(r.place.name) : moved ? null : old.pin, onlyInView: !moved && old.onlyInView };
-    const show = r.show ?? (r.refine && turn ? turn.show : "count");
+    let show = r.show ?? (r.refine && turn ? turn.show : "count");
+    // The share that is detected says nothing once only one of the two is left.
+    if (r.show === "status") next.detected = "";
+    else if (show === "status" && r.part.detected) show = "count";
+    const twins = r.place?.kind === "Landmark" ? geo.landmarks.filter(([own]) => own === r.place!.name).length : 1;
     const by = r.show ? r.by : turn?.by ?? "street";
     const nextView = r.view ?? (r.refine && view !== "table" ? view : "incidents");
     const lost = r.unused.filter((w) => !r.others.includes(w));
     const note = [
       r.others.length > 0 && `One crime at a time: this covers only ${next.offence.toLowerCase()}.`,
       lost.length > 0 && `Left out of this answer: ${lost.map((w) => `“${w}”`).join(", ")}.`,
+      twins > 1 && `There are ${twins} places called ${r.place!.name}. This is one of them.`,
       short && `The records only go back ${data.days} days.`,
     ].filter(Boolean).join(" ");
     const id = (turns.at(-1)?.id ?? 0) + 1;
@@ -495,7 +497,7 @@ export default function Dashboard() {
     pin ? `within ${metres(pin.radius)} of ${pin.name || "the pin"}` : filters.street ? `on ${filters.street}` : filters.area && `in ${filters.area}`,
     !pin && onlyInView && "in the area on the map",
   ].filter(Boolean).join(" ") || (imported ? "in the imported file" : `in ${PLACE}`);
-  const facts: Facts | null = stats && slice && { counted: stats.counted, filters, where, days: slice.days, change: stats.change, followed: suspects.length };
+  const facts: Facts | null = stats && slice && { counted: stats.counted, filters, where, days: slice.days, change: stats.change, followed: suspects.filter((s) => stats.counted.includes(s.incident)).length };
   const reply = facts && answer(turn?.show ?? "count", turn?.by ?? "street", facts);
   const drifted = turn !== null && JSON.stringify([turn.filters, turn.pin, turn.onlyInView]) !== JSON.stringify([filters, pin, onlyInView]);
   const ramp = (colours: string[]) => ({ background: `linear-gradient(90deg, ${colours.join(", ")})` });

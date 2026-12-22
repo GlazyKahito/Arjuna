@@ -61,11 +61,11 @@ function changeText({ days, now, before }: NonNullable<Facts["change"]>): string
   return `The last ${days} days had ${n(now)}, ${against} the ${days} days before.`;
 }
 
-/** The busiest four hours in a row. */
-export function busiestHours(incidents: Incident[]): { from: number; count: number; known: number } {
+/** The busiest hours in a row, four unless told otherwise. */
+export function busiestHours(incidents: Incident[], width = 4): { from: number; count: number; known: number } {
   const hours = Array.from({ length: 24 }, (_, h) => byHour(incidents).reduce((a, day) => a + day[h], 0));
   const known = hours.reduce((a, b) => a + b, 0);
-  const windows = hours.map((_, from) => ({ from, count: [0, 1, 2, 3].reduce((a, k) => a + hours[(from + k) % 24], 0) }));
+  const windows = hours.map((_, from) => ({ from, count: Array.from({ length: width }, (_, k) => hours[(from + k) % 24]).reduce((a, b) => a + b, 0) }));
   return { ...windows.reduce((a, b) => (b.count > a.count ? b : a)), known };
 }
 
@@ -94,13 +94,15 @@ export function answer(show: Show, by: Field, facts: Facts): { lead: string; res
     }
   }
   if (show === "when") {
-    const busy = busiestHours(counted);
+    // With the time already narrowed, four hours could run outside it.
+    const width = filters.hours ? 1 : 4;
+    const busy = busiestHours(counted, width);
     if (busy.known) {
       const byWeekday = byHour(counted).map((row, day) => ({ day, count: row.reduce((a, b) => a + b, 0) })).sort((a, b) => b.count - a.count);
-      const tied = byWeekday[0].count === byWeekday[1].count;
+      const top = byWeekday.filter((d) => d.count === byWeekday[0].count);
       return {
-        lead: `The busiest four hours are ${hourText(busy.from)} to ${hourText(busy.from + 4)}, with ${n(busy.count)} of ${n(busy.known)}.`,
-        rest: join(!tied && !filters.weekdays.length && `${DAY_NAMES[byWeekday[0].day]} has the most of any day (${n(byWeekday[0].count)}).`, busy.known < total && outOf, few),
+        lead: `The busiest ${width === 1 ? "hour is" : "four hours are"} ${hourText(busy.from)} to ${hourText(busy.from + width)}, with ${n(busy.count)} of ${n(busy.known)}.`,
+        rest: join(top.length <= 3 && !filters.weekdays.length && `${listed(top.map((d) => DAY_NAMES[d.day]))} ${top.length > 1 ? "have" : "has"} the most of any day (${n(top[0].count)}${top.length > 1 ? " each" : ""}).`, busy.known < total && outOf, few),
       };
     }
   }

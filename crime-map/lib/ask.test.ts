@@ -45,6 +45,8 @@ test("places are found by name, short name or part of a name", () => {
   assert.equal(read("Ghatkopar West").place?.name, "Ghatkopar West");
   assert.equal(read("Road No 4").place?.name, "Road No. 4");
   assert.equal(read("how many crimes in Vidyavihar").place, null);
+  assert.equal(read("crimes in Ghatkopar").place?.kind, "Police station");
+  assert.deepEqual([read("crimes against university students").place, read("theft by somaiya students").place], [null, null]);
   assert.equal(read("thefts near Vidyavihar station").place?.name, "Vidyavihar");
 });
 
@@ -54,10 +56,12 @@ test("what it cannot use is reported, not guessed at", () => {
   assert.equal(vague.place, null);
   assert.deepEqual(vague.unused, ["hospital"]);
   assert.deepEqual(read("robberies and thefts").unused, ["thefts"]);
-  assert.deepEqual(read("crimes that are not theft").unused, ["not"]);
-  assert.ok(read("crimes that are not theft").negated && read("all except robbery").negated && !read("thefts not solved").negated);
+  for (const q of ["crimes that are not theft", "all except robbery", "crimes outside Tilak Nagar", "non-violent crimes", "which is the safest area", "thefts yesterday", "robberies in November", "thefts last Friday", "thefts last night", "rape cases", "how many police stations are there"]) assert.ok(read(q).cannot, q);
+  for (const q of ["thefts not solved", "thefts last 7 days", "thefts tonight", "which area has the most crimes"]) assert.equal(read(q).cannot, null, q);
+  assert.deepEqual(read("violent thefts").unused, ["violent"]);
   assert.deepEqual(read("compare theft and robbery").others, ["theft"]);
   assert.equal(read("hello").understood, false);
+  assert.equal(read("good morning").understood, false);
   assert.equal(read("write me a poem").understood, false);
 });
 
@@ -68,6 +72,19 @@ test("times, days and status", () => {
   assert.deepEqual(read("thefts before 5 am").part.hours, [0, 5]);
   assert.deepEqual(read("thefts after 3 am").part.hours, [3, 24]);
   assert.deepEqual(read("where should I be tonight").part.hours, [21, 5]);
+  const ranges: [string, [number, number]][] = [["between 11 and 1 pm", [11, 13]], ["between 10 and 2 am", [22, 2]], ["from 9am to 5", [9, 17]], ["from 9 to 5pm", [9, 17]], ["between 5 pm and 8", [17, 20]], ["after midnight", [0, 5]], ["during the day", [5, 21]], ["in the evening or at night", [17, 5]]];
+  ranges.push(["at 9pm", [21, 22]], ["at noon", [12, 13]], ["after 10 at night", [22, 5]]);
+  for (const [q, hours] of ranges) assert.deepEqual(read(`thefts ${q}`).part.hours, hours, q);
+  assert.deepEqual(read("thefts in the morning or evening").unused, ["evening"]);
+  assert.deepEqual(read("thefts between Monday and Friday").part.weekdays, [0, 1, 2, 3, 4]);
+  assert.deepEqual(read("weekends and Fridays").part.weekdays, [4, 5, 6]);
+  assert.equal(read("thefts in the last two weeks").part.days, 14);
+  assert.equal(read("crimes in the last 24 hours").part.days, 1);
+  for (const q of ["how many thefts are not solved?", "open cases", "thefts never solved", "murders that aren't solved"]) assert.equal(read(q).part.detected, "no", q);
+  assert.equal(read("what is the most common time for robbery").show, "when");
+  assert.deepEqual([read("last murder").show, read("where was the last robbery").show], ["list", "list"]);
+  assert.deepEqual(read("crimes on Sat").part.weekdays, [5]);
+  assert.equal(read("I wanted to know how many thefts there were").part.detected, undefined);
   assert.equal(read("thefts last 9 days").part.hours, undefined);
   assert.deepEqual(read("thefts on weekends").part.weekdays, [5, 6]);
   assert.equal(read("unsolved robberies").part.detected, "no");
@@ -81,7 +98,8 @@ test("times, days and status", () => {
 test("follow-ups narrow, new questions start again, a case number opens the case", () => {
   assert.ok(read("only at night").refine && read("what about robberies").refine);
   assert.ok(!read("robberies at night").refine);
-  assert.equal(read("open sample-0283").caseNumber, "SAMPLE-0283");
+  assert.ok(read("robberies there").refine && read("in Tilak Nagar").refine && read("at night?").refine && !read("crimes in Tilak Nagar").refine);
+  for (const q of ["open sample-0283", "open case SAMPLE-0283.", "sample 0283"]) assert.equal(read(q).caseNumber, "SAMPLE-0283", q);
 });
 
 const incident = (over: Partial<Incident>): Incident => ({ id: "1", caseNumber: "1", offence: "Theft", detail: "", group: "property", date: "2026-12-19", time: "22:10", lat: 1, lng: 1, address: "", place: "", station: "", detected: false, street: "Hill Road, Bandra", stretch: 0, area: "Bandra", ward: "", ...over });
@@ -91,6 +109,7 @@ test("filters over midnight, by weekday and by the whole of a street", () => {
   assert.ok(passes(incident({}), { ...START, hours: [21, 5], weekdays: [5], street: "Hill Road" }));
   assert.ok(!passes(incident({ time: null }), { ...START, hours: [21, 5] }));
   assert.ok(!passes(incident({}), { ...START, street: "Hill" }));
+  assert.ok(passes(incident({ street: "Hill lane, Bandra" }), { ...START, street: "Hill Lane" }));
   assert.ok(!isFiltered({ ...START, days: 7 }) && isFiltered({ ...START, hours: [21, 5] }));
 });
 

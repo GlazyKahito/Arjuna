@@ -24,6 +24,8 @@ npm run demo       # start the engine for the camera demo
   It sets the filters, and the answer above the map is counted from the records. It also finds streets, neighbourhoods, landmarks,
   police stations and case numbers. **It is not an AI model.** It works by fixed word rules in the browser (`lib/ask.ts`,
   `lib/answer.ts`), so check the filters it set. The reply lists the words it could not use. If it understood nothing, it says so.
+  Some questions it refuses with a reason instead of guessing: single dates such as "yesterday", "not" or "except",
+  "safest" or "fewest", and two crimes or two places at once.
 - **Filters:** a date menu, and one Filter menu for the rest. The map and the figures below it follow them.
 - **Map tools:** icons on the map drop a pin, open the layers menu and make the map larger. The key to the marks is in the layers menu.
 - **Simulated data:** this label under the question box opens a note on what is made up and what is real.
@@ -67,8 +69,9 @@ Says which cameras to watch after somebody was lost, and when. It also needs `np
   `demo/trips.json`. No names, dates or pictures. Press it for real trips only. Delete the file and restart the engine to forget them.
 - **Witness words:** "Fill in with Claude" sends the typed sentence to Anthropic through the `claude` program on this computer, which
   must be logged in. Nothing else is sent. Check what it filled in. It uses your Claude plan.
-- **How good:** on real journeys in Beijing the right camera was in the first three for 71% on foot, 58% by bicycle and 73% by car,
-  once there were earlier trips to learn from. A new place starts lower: 72%, 52% and 44%.
+- **How good:** on real journeys in Beijing, with earlier trips to learn from, the watch list held the right camera in 93% of cases
+  on foot (usually 5 cameras long), 88% by bicycle (16) and 94% by car (11). On the first day, without trips, the lists are longer.
+  With few cameras in an area it is less sure: 86% on foot, 58% by bicycle, 94% by car.
 
 ## Using real records
 

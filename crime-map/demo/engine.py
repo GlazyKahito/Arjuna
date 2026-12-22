@@ -90,7 +90,7 @@ class Town:
         self.cameras = {c["id"]: (c["lat"], c["lng"]) for c in cameras}
         self.offline = {c["id"] for c in cameras if c.get("online") is False}
         self.places = {name if kind in name else f"{name} {kind}": (lat, lon) for name, kind, lon, lat in read("vidyavihar.json")["landmarks"]}
-        # trips an operator confirmed: way of travelling, from, to, seconds, direction. No names, dates or pictures.
+        # trips an operator confirmed: way of travelling, from, to, seconds, direction, camera before. No names, dates or pictures.
         self.file, self.change = Path(__file__).parent / "trips.json", threading.Lock()
         self.trips = json.loads(self.file.read_text(encoding="utf-8")) if self.file.exists() else []
         self.past = Past(self.trips)
@@ -130,7 +130,7 @@ def next_cameras(seen: str, waited: float = 0, mode: str = "walk", heading: floa
             break
         area.append([round(lon, 5), round(lat, 5), round(w, 6)])
         total += w
-    return {**r, "cameras": [{**c, "p": round(c["p"], 5)} for c in r["cameras"][:6]], "area": area,
+    return {**r, "cameras": [{**c, "p": round(c["p"], 5)} for c in r["cameras"][:max(6, min(r["watch"], 40))]], "area": area,
             "trail": [[[round(x, 5), round(y, 5)] for y, x in way] for way in r["trail"]]}
 
 
@@ -141,7 +141,7 @@ def learn(mode: str = Body(), legs: list[tuple[str, str, float, float | None]] =
     if mode not in MODES or not all(good(*leg) for leg in legs):
         raise HTTPException(422, "unknown camera, way of travelling, time or direction")
     stage.log("operator", event="remember_trip", mode=mode, legs=legs)
-    town.remember([[mode, *leg] for leg in legs])
+    town.remember([[mode, *leg, legs[i - 1][0] if i else None] for i, leg in enumerate(legs)])     # and the camera before
     return {"trips": len(town.trips)}
 
 
