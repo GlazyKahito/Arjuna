@@ -130,10 +130,11 @@ def later(d, waited, speed, spread):
     return 0.5 * math.erfc((math.log(waited) - math.log(d / speed)) / spread / math.sqrt(2))
 
 
-def predict(roads, cameras, last, waited, speed, spread, heading=None, trust=2.0, miss=0.15, offline=(), usual=600.0, back=0.1, driving=False, area=True):
+def predict(roads, cameras, last, waited, speed, spread, heading=None, trust=2.0, miss=0.15, offline=(), usual=600.0, back=0.1, driving=False, area=True, wider=1.0):
     """cameras: {name: (lat, lon)}. last: the camera, or the (lat, lon), of the last sighting, `waited` seconds ago.
     speed, spread: usual metres a second and spread of its logarithm. heading: compass degrees they left in, if known, and
-    `trust` how much to believe it. usual: metres a trip typically goes on for. back: share who turn round.
+    `trust` how much to believe it. usual: metres a trip typically goes on for. back: share who turn round. wider: how many
+    times further to look than usual, where cameras are few.
     -> {"cameras": [{id, p, metres, from, to}], "gone": p, "area": [(lat, lon, weight)]}, times in seconds after the sighting.
     p: the chance that this is the next camera to show them. gone: that none will."""
     place = {c: n for c, p in cameras.items() if c not in offline and (n := roads.nearest(p)) is not None}
@@ -146,7 +147,7 @@ def predict(roads, cameras, last, waited, speed, spread, heading=None, trust=2.0
     for c, n in place.items():
         here[n].append(c)
     far = speed * math.exp(1.5 * spread) * max(waited, 0)
-    ways = roads.ways(start, max(3 * usual, min(far, 5 * usual)), driving)
+    ways = roads.ways(start, max(3 * usual * wider, min(far, 5 * usual)), driving)
     # how likely each spot is the destination: trips of every length up to `usual` and then fewer, shared among the
     # metres of street that far away, so a dense quarter does not pull everybody in
     ring, bearings, dist, long = defaultdict(float), {}, {}, {}
@@ -220,10 +221,24 @@ class Past:
         self.into[mode, b].append(a)
 
 
+SPARSE = 60, 2200.0, 2.0     # where the 60th nearest camera is further than this many metres, the next one may be further too:
+                              # look up to twice as far. 2200 m is about where it is for 1 camera in 10 at 10 cameras per km2
+
+
+def sparse(cameras, last):
+    """How many times further than usual to look from `last`, because the cameras around it are few."""
+    k, far, most = SPARSE
+    if last not in cameras or len(cameras) <= k:
+        return 1.0
+    at = cameras[last]
+    d = sorted(metres(at, p) for p in cameras.values())[k]
+    return min(max((d / far) ** 2, 1.0), most)
+
+
 def signals(roads, cameras, last, before, mode, heading, past, offline=()):
     """What is known about every camera that could be next, one row each: (cameras, rows, metres there, share who are seen again)."""
     _, _, usual, back, driving = MODES[mode]
-    ask = lambda heading: predict(roads, cameras, last, 0, 1.0, .5, heading, offline=offline, usual=usual, back=back, driving=driving, area=False)
+    ask = lambda heading: predict(roads, cameras, last, 0, 1.0, .5, heading, offline=offline, usual=usual, back=back, driving=driving, area=False, wider=sparse(cameras, last))
     r = ask(heading)
     if r is None:
         return None
