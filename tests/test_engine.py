@@ -398,8 +398,8 @@ def test_a_vehicle_keeps_the_type_most_frames_agree_on(tmp_path):
     run(e, 5)
     kinds = {k["kind"]: i for i, k in e.cameras["A"].tracks.items()}
     assert len(e.cameras["A"].tracks) == 2                                  # the ordinary model's car is not counted again
-    assert e.describe([("A", kinds["vehicle"])]) == {"type": "Sedan", "model": None}
-    assert e.describe([("A", kinds["person"])]) == {"type": None, "model": None}
+    assert e.describe([("A", kinds["vehicle"])]) == {"type": "Sedan", "model": None, "plate": None}
+    assert e.describe([("A", kinds["person"])]) == {"type": None, "model": None, "plate": None}
     assert e.mark("A", .5, .25)
     case = e.state()["cases"][0]
     assert case["kind"] == "vehicle" and case["type"] == case["trail"][0]["type"] == "Sedan"
@@ -428,7 +428,7 @@ def test_a_bus_mistaken_for_a_car_in_one_picture_gets_no_car_name(tmp_path):
     e.car_models = SimpleNamespace(vote=lambda: CarVote(["Maruti Suzuki|Swift", "Hyundai|i10"], [(.9, .9)] * 3),
                                    look=lambda crops: asked.append(len(crops)) or [CarLook(np.array([.95, .05]), 300) for _ in crops])
     run(e, 3)
-    assert e.describe([("A", next(iter(e.cameras["A"].tracks)))]) == {"type": "Bus", "model": None}
+    assert e.describe([("A", next(iter(e.cameras["A"].tracks)))]) == {"type": "Bus", "model": None, "plate": None}
     run(e, 1)
     assert len(asked) == 1
 
@@ -620,3 +620,42 @@ def test_small_vehicles_are_followed_but_not_small_people(tmp_path):
     e = engine(tmp_path, see=[far_car, far_person])
     run(e, 3)
     assert [b["box"] for b in e.cameras["A"].boxes.values()] == [far_car[2]]
+
+
+def test_a_lost_case_gets_cameras_to_watch_and_a_witness_can_steer_them(tmp_path):
+    """The predictor is asked where somebody may show up next once a case has not been seen for a moment; what a witness
+    said changes the way of travelling it assumes. Cameras A, B, C stand about 98 m apart in a line."""
+    e = engine(tmp_path, cameras=("A", "B", "C"), see=[PERSON])
+    run(e, 4)
+    case = e.mark("A", .15, .5)
+    assert case and e.state()["cases"][0]["next"] is None          # still in view
+    e.detector = lambda frame, **options: []
+    run(e, 10)
+    nxt = e.state()["cases"][0]["next"]
+    assert nxt["mode"] == "walk" and nxt["watch"] and nxt["watch"][0] in ("A", "B")
+    got = e.witness(case.id, "she rode off on a bicycle heading east", run=lambda text: {"mode": "bicycle", "heading": "E"})
+    assert got["mode"] == "bicycle" and got["heading"] == 90
+    assert e.state()["cases"][0]["next"]["mode"] == "bicycle" and e.state()["cases"][0]["witness"]["mode"] == "bicycle"
+    assert not any("she rode" in json.dumps(a) for a in audit(e))   # the words are not kept
+
+
+def test_plate_reads_of_a_vehicle_are_voted_and_shown(tmp_path):
+    from guardrails.plates import PlateRead
+    e = engine(tmp_path, see=[CAR])
+    e.background = ThreadPoolExecutor(1)
+    e.plates = SimpleNamespace(read_full=lambda crop: None)
+    run(e, 2)
+    tid = next(iter(e.cameras["A"].tracks))
+    from guardrails.plates import CHARS, NC, SLOTS
+    probs = np.full((SLOTS, NC + 1), 1e-6)
+    for i, ch in enumerate("MH12AB1234"):
+        probs[i, CHARS.index(ch)] = 1
+    probs[10:, NC] = 1
+    probs /= probs.sum(-1, keepdims=True)
+    read = PlateRead("MH12AB1234", .9, (0, 0, 40, 12), probs, .9, 24)
+    from guardrails.plates import PlateVote
+    with e.lock:
+        e.votes.setdefault(e._key("A", tid), {}).setdefault("plate", PlateVote()).add(read)
+        e.plates = object()          # any reader: describe only needs to know plates are on
+        assert e.describe([("A", tid)])["plate"]["text"] == "MH12AB1234"
+    e.background.shutdown()

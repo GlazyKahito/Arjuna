@@ -7,7 +7,7 @@ import threading
 from pathlib import Path
 
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import Body, FastAPI, HTTPException
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
@@ -73,6 +73,15 @@ def make_app(engine):
         except KeyError:
             raise HTTPException(409, "that sighting is no longer a candidate")
         return {}
+
+    @app.post("/cases/{case_id}/witness")
+    def witness(case_id: int, text: str = Body(embed=True, max_length=600)):
+        try:
+            return engine.witness(case_id, text)
+        except ValueError as e:
+            raise HTTPException(422, str(e))
+        except RuntimeError as e:
+            raise HTTPException(503, str(e))
 
     @app.post("/cases/{case_id}/close")
     def close(case_id: int):
