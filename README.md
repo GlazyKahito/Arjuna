@@ -45,6 +45,10 @@ Take out what only fits the demo: every `homography` (it would put people in the
 `max_link_m` (it links only cameras within 100 m) and, if the map server must not learn where your cameras are, `map_tiles`.
 Keep camera passwords out of it: see `${NAME}` there.
 
+**Does it work on your cameras?** You do not need labelled film to find out. Put one video per camera in a folder, recorded at the
+same time, and run `python check_footage.py C:/my_videos`. It asks you about 20 people and 10 vehicles and then says what to trust and what to
+change. More in [specs/footage.md](specs/footage.md).
+
 Two settings are off unless you turn them on. The names they add are only shown to the operator, never used to match vehicles.
 - `"vehicle_types": true` on a camera names Indian vehicle types, such as three-wheeler or tempo-traveller.
 - `"car_models": true` for the whole site suggests a car's brand and model, on cameras with `vehicle_types`. It needs a graphics

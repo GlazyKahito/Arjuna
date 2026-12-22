@@ -15,6 +15,7 @@ people in general, counting or profiling them, or identifying who they are. The 
 | Look vectors, positions, tracks, vehicle types | Memory only | 15 minutes after the track ends, or with its case. Gone when the program stops |
 | Who was followed, when, and who decided | `audit.log` | Forever, unless `retention.audit_days` is set. Then older entries are deleted at the start and every hour |
 | Video | Not stored | |
+| Only with `check_footage.py`: pictures of people, look vectors, your answers | The `check` folder beside the videos | Until you delete it. Do so when you are done |
 
 The audit log has no pictures or names, but it does show movements between cameras. It is kept by default because it is what
 answers a complaint; decide on a limit before real use.
