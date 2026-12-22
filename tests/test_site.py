@@ -115,3 +115,15 @@ def test_vehicles_side_by_side_stay_apart():
     assert all(kept(ids) == 1 for ids in parked) and len({ids[0] for ids in parked}) == 3
     passing = drive([lambda t: (-40 + 10 * t, 0), lambda t: (40 - 10 * t, 4)], 5, 0.5)
     assert all(kept(ids) == 1 for ids in passing) and passing[0][0] != passing[1][0]
+
+
+def test_a_short_box_keeps_its_own_feet():
+    """Only a box cut off by the bottom of the picture has its feet worked out from the head. Worked out for boxes that just
+    looked short, they were metres off on WILDTRACK, where the box's own feet were within 0.3 m."""
+    from guardrails.site import Ground
+    g = Ground({"homography": np.diag([0.01, 0.01, 1]).tolist()}, None)      # 1 px = 1 cm
+    for y in np.linspace(300, 900, 60):
+        g.learn([(100, y - 0.3 * y, 140, y)], 1080)         # people look 0.3 times as tall as their feet are low
+    assert g.tall is not None
+    assert abs(g.locate((100, 440, 140, 500), 1080)[1] - 5) < 0.01        # 60 px tall where 150 was expected: kept
+    assert g.locate((100, 900, 140, 1080), 1080)[1] > 11                 # cut off: feet worked out below the picture
