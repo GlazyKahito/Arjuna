@@ -1,5 +1,6 @@
 import { GROUPS } from "./config.ts";
 import { toDay, weekday } from "./dates.ts";
+import { stageOf, type Stage } from "./stages.ts";
 import type { Group, Incident } from "./types.ts";
 
 /** Filters that match one field of an incident. */
@@ -15,12 +16,14 @@ export type FilterState = Record<Field, string> & {
   latest: number;
   groups: Group[];
   detected: "" | "yes" | "no";
+  /** Where the case stands now, for data that records stages. */
+  stage: "" | Stage;
   /** First hour, and the hour it ends before. Runs over midnight when the second is smaller. */
   hours: [from: number, to: number] | null;
   /** Monday is 0. Empty means every day. */
   weekdays: number[];
 };
-export const START: FilterState = { days: 90, latest: 0, groups: GROUPS.map((g) => g.id), offence: "", station: "", street: "", area: "", detected: "", hours: null, weekdays: [] };
+export const START: FilterState = { days: 90, latest: 0, groups: GROUPS.map((g) => g.id), offence: "", station: "", street: "", area: "", detected: "", stage: "", hours: null, weekdays: [] };
 /** What the map opens on: a handful of the newest, so the first screen is readable. Questions still search every day kept. */
 export const FIRST: FilterState = { ...START, latest: 6 };
 
@@ -42,9 +45,10 @@ export const inHours = (hour: number, [from, to]: [number, number]) => (from < t
 export const onStreet = (street: string, wanted: string) => street === wanted || plain(wanted.includes(", ") ? street : street.split(", ")[0]) === plain(wanted);
 
 /** Whether an incident passes every filter but the period, or every one but `skip`. */
-export function passes(i: Incident, f: FilterState, skip?: Field | "groups"): boolean {
+export function passes(i: Incident, f: FilterState, skip?: Field | "groups" | "stage"): boolean {
   return (skip === "groups" || f.groups.includes(i.group))
     && (!f.detected || i.detected === (f.detected === "yes"))
+    && (skip === "stage" || !f.stage || stageOf(i) === f.stage)
     && (!f.hours || (i.time !== null && inHours(+i.time.slice(0, 2), f.hours)))
     && (!f.weekdays.length || f.weekdays.includes(weekday(toDay(i.date))))
     && FIELDS.every((k) => k === skip || !f[k] || (k === "street" ? onStreet(i.street, f.street) : i[k] === f[k]));

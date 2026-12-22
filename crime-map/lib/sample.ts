@@ -2,6 +2,7 @@ import { MAP_BOUNDS } from "./config.ts";
 import { fromDay, toDay } from "./dates.ts";
 import { nearestStations, type Station, type StreetData } from "./geo.ts";
 import { groupFor } from "./groups.ts";
+import { stepsFor } from "./stages.ts";
 import type { Dataset, Report } from "./types.ts";
 
 /*
@@ -137,10 +138,12 @@ export function sampleDataset(streets: StreetData, stations: Station[]): Dataset
   move(first, CAMPUS);
   rest.forEach((incident, k) => move(incident, NEAR_STATIONS[k]));
 
+  // Stages come from a generator of their own, once the list is final, so that adding them moved nothing above.
+  const nextStage = random(20261222);
   return {
     incidents: incidents.map((incident, i) => {
       const number = `SAMPLE-${String(incidents.length - i).padStart(4, "0")}`;
-      return { ...incident, id: number, caseNumber: number };
+      return { ...incident, id: number, caseNumber: number, steps: stepsFor(incident.date, incident.detected === true, THROUGH, nextStage) };
     }),
     through: THROUGH,
     days: DAYS,

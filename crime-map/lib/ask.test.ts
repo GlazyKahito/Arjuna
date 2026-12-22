@@ -133,3 +133,44 @@ test("the map can show only the newest few", () => {
   assert.equal(newest(list, 9).length, 4);
   assert.ok(!isFiltered(FIRST));
 });
+
+test("stages are read from everyday words", () => {
+  const cases: [string, string][] = [
+    ["thefts where the FIR is not registered", "FIR not registered"], ["cases with no FIR yet", "FIR not registered"], ["complaints without an FIR", "FIR not registered"],
+    ["robberies under investigation", "Under investigation"], ["cases being investigated in Tilak Nagar", "Under investigation"],
+    ["thefts with suspect identified", "Suspect identified"], ["cases where the suspect is known", "Suspect identified"],
+    ["cases awaiting charge sheet", "Accused arrested"], ["charge-sheeted robberies", "Charge-sheet filed"], ["thefts where the chargesheet is filed", "Charge-sheet filed"],
+    ["murders in court", "Trial in court"], ["cases on trial", "Trial in court"],
+    ["cases closed as undetected", "Closed, undetected"], ["just registered cases", "FIR registered"],
+  ];
+  for (const [q, stage] of cases) {
+    const r = read(q);
+    assert.equal(r.part.stage, stage, q);
+    assert.deepEqual([r.unused, r.cannot], [[], null], q);
+  }
+  // Words that only sound like a stage are not one.
+  for (const q of ["give me a summary of thefts", "which station is investigating the most robberies"]) assert.equal(read(q).part.stage, undefined, q);
+  assert.equal(read("A-summary cases").part.stage, "Closed, undetected");
+  // The usual way of saying how many cases there are is not a stage.
+  assert.equal(read("how many FIRs were registered in Ghatkopar").part.stage, undefined);
+  assert.deepEqual(read("how many FIRs were registered in Ghatkopar").unused, []);
+});
+
+test("arrests mean detected, and a stage overrides a status that contradicts it", () => {
+  for (const q of ["arrested robbery cases", "robberies where the accused was arrested", "cases with arrests"]) assert.equal(read(q).part.detected, "yes", q);
+  for (const q of ["thefts where nobody was arrested", "robberies with no arrests", "cases not arrested yet"]) assert.equal(read(q).part.detected, "no", q);
+  assert.deepEqual(read("undetected thefts under investigation").part, { detected: "no", stage: "Under investigation", offence: "Theft" });
+  assert.equal(read("solved cases under investigation").part.detected, undefined);
+  assert.equal(read("what share of robberies are arrested").show, "status");
+  assert.equal(read("how many thefts were arrested").show, "status");
+});
+
+test("a question about stages splits by stage, and data without stages says so", () => {
+  for (const q of ["what stage are robberies at?", "thefts by stage", "investigation status in Ghatkopar"]) assert.equal(read(q).show, "stage", q);
+  assert.match(readQuestion("thefts under investigation", { ...words, stages: false }).cannot!, /no investigation stages/);
+  const staged = (stage: string, over: Partial<Incident> = {}) => incident({ ...over, steps: [{ stage: stage as never, date: "2026-12-19" }] });
+  const counted = [staged("Under investigation"), staged("Under investigation"), staged("Suspect identified")];
+  const r = answer("stage", "street", { counted, filters: START, where: "", days: 30, change: null, followed: 0 });
+  assert.equal(r.lead, "Most stand at “Under investigation”: 2 of 3.");
+  assert.match(r.rest, /^Then 1 at “Suspect identified”\./);
+});
