@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { PLACE } from "@/lib/config";
 import { cn } from "@/lib/utils";
+import { ChatList } from "./ChatList";
 import { Button } from "./ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 
@@ -37,16 +38,18 @@ const PAGES = [
 ] as const;
 
 type Props = {
-  page: (typeof PAGES)[number]["id"];
-  /** Starts again on the crime map. On the other pages the same button leads there. */
-  onNew?: () => void;
+  page: (typeof PAGES)[number]["id"] | "chat";
+  /** The chat that is open. */
+  chat?: string;
+  /** Starts this page again, when its own link is pressed. */
+  onAgain?: () => void;
   /** Lists for this page, under the pages. */
   lists?: ReactNode;
   children: ReactNode;
 };
 
 /** The panel on the left, the same on every page, and the page beside it. */
-export function Shell({ page, onNew, lists, children }: Props) {
+export function Shell({ page, chat, onAgain, lists, children }: Props) {
   const isFolded = useSyncExternalStore(subscribe, folded, () => false);
   const isOpen = useSyncExternalStore(subscribe, () => drawer, () => false);
   const shell = useRef<HTMLDivElement>(null);
@@ -71,7 +74,6 @@ export function Shell({ page, onNew, lists, children }: Props) {
       {isFolded && <TooltipContent side="right" sideOffset={6}>{label}</TooltipContent>}
     </Tooltip>
   );
-  const fresh = <><SquarePen /><span>New question</span></>;
   return (
     <div ref={shell} className={cn("shell", isFolded && "folded", isOpen && "drawer-open")}>
       <aside className="side" aria-label="Side panel" tabIndex={-1}>
@@ -80,13 +82,11 @@ export function Shell({ page, onNew, lists, children }: Props) {
           <Button variant="ghost" size="icon" aria-label={isFolded && !isOpen ? "Unfold the side panel" : "Close the side panel"} onClick={toggle}><PanelLeft /></Button>
         </div>
         <nav aria-label="Pages">
-          {row("New question", onNew
-            ? <button type="button" className="side-row" aria-label="New question" onClick={() => { closeDrawer(); onNew(); }}>{fresh}</button>
-            : <Link href="/" className="side-row" aria-label="New question" onClick={closeDrawer}>{fresh}</Link>)}
+          {row("New chat", <Link href="/chat" className="side-row" aria-label="New chat" aria-current={page === "chat" && !chat ? "page" : undefined} onClick={closeDrawer}><SquarePen /><span>New chat</span></Link>)}
           {PAGES.map(({ id, href, label, icon: Icon }) => row(label,
-            <Link href={href} className="side-row" aria-label={label} aria-current={id === page ? "page" : undefined} onClick={closeDrawer}><Icon /><span>{label}</span></Link>))}
+            <Link href={href} className="side-row" aria-label={label} aria-current={id === page ? "page" : undefined} onClick={() => { closeDrawer(); if (id === page) onAgain?.(); }}><Icon /><span>{label}</span></Link>))}
         </nav>
-        <div className="side-lists">{lists}</div>
+        <div className="side-lists">{lists}<ChatList current={chat ?? null} onOpen={closeDrawer} /></div>
       </aside>
       <button type="button" className="scrim" aria-label="Close the side panel" tabIndex={isOpen ? 0 : -1} onClick={closeDrawer} />
       {children}

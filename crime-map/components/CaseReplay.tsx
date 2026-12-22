@@ -1,13 +1,13 @@
 "use client";
 
-import { Images, Play } from "lucide-react";
+import { Maximize2, Play } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Camera } from "@/lib/cameras";
 import { clockAt } from "@/lib/dates";
 import { distance, formatDistance, type LngLat } from "@/lib/geo";
 import type { Track } from "@/lib/track";
 import type { Incident } from "@/lib/types";
-import { StillButton, StillViewer, shotsOf } from "./Stills";
+import { Moving, StillViewer, shotsOf } from "./Stills";
 import type { Playback } from "./TrackPlayer";
 import { Button } from "./ui/button";
 
@@ -21,10 +21,12 @@ type Props = {
   /** False until someone plays or picks a step, so a case opens at its first step. */
   started: boolean;
   onPlayback: (next: Playback) => void;
+  /** Second of the step now playing, while the replay runs. */
+  secondNow: () => number | null;
 };
 
 /** What happened, one line a step. The step on the map opens up with its details. Choosing another shows that moment on the map. */
-export function CaseReplay({ incident, track, cameras, simulated, step, playback, started, onPlayback }: Props) {
+export function CaseReplay({ incident, track, cameras, simulated, step, playback, started, onPlayback, secondNow }: Props) {
   const list = useRef<HTMLOListElement>(null);
   const [viewing, setViewing] = useState<number | null>(null);
   const shots = useMemo(() => shotsOf(incident, track), [incident, track]);
@@ -36,28 +38,37 @@ export function CaseReplay({ incident, track, cameras, simulated, step, playback
     const pane = row?.closest<HTMLElement>(".details");
     if (!started || !row || !pane || pane.scrollHeight <= pane.clientHeight) return;
     const top = row.getBoundingClientRect().top - pane.getBoundingClientRect().top;
-    const inSight = top >= 60 && top <= pane.clientHeight - 160;
+    // The footage stays at the top of the pane, over the list.
+    const film = pane.querySelector<HTMLElement>(".case-film")?.offsetHeight ?? 60;
+    const inSight = top >= film && top <= pane.clientHeight - 160;
     // Scrolling to where it already is stops a scroll that was still on its way to another step.
-    pane.scrollTo({ top: inSight ? pane.scrollTop : pane.scrollTop + top - pane.clientHeight / 3, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches || inSight ? "auto" : "smooth" });
+    pane.scrollTo({ top: inSight ? pane.scrollTop : pane.scrollTop + top - film - 24, behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches || inSight ? "auto" : "smooth" });
   }, [step, started]);
 
   const show = (index: number) => onPlayback(index < track.events.length ? { mode: "paused", from: track.events[index].minute } : { mode: "live", from: 0 });
   const { look } = track;
+  const latest = shots.findLast((s) => s.step <= step);
   return (
+    <>
+    {latest && (
+      <section className="case-film">
+        <button type="button" aria-label="Enlarge the footage" className="group relative block w-full overflow-hidden rounded-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring" onClick={() => setViewing(shots.indexOf(latest))}>
+          <Moving shot={latest} paused={viewing !== null} secondNow={secondNow} />
+          <span className="absolute top-2 right-2 rounded-sm bg-black/60 p-1.5 text-white opacity-70 group-hover:opacity-100"><Maximize2 className="size-3.5" /></span>
+        </button>
+        <p className="mt-2 flex items-baseline gap-2"><strong className="num font-semibold">{latest.clock}</strong><span className="truncate">{mode === "live" ? `Last seen: ${latest.title.toLowerCase()}` : latest.title}</span></p>
+      </section>
+    )}
     <section>
       <div className="section-head">
         <h3>What happened</h3>
-        <div className="flex gap-2">
-          {shots.length > 0 && <Button variant="outline" size="sm" className="rounded-full" onClick={() => setViewing(Math.max(0, shots.findIndex((s) => s.step === step)))}><Images /> {shots.length} images</Button>}
-          <Button size="sm" className="rounded-full" onClick={() => onPlayback({ mode: "playing", from: 0 })}><Play /> Replay</Button>
-        </div>
+        <Button size="sm" className="rounded-full" onClick={() => onPlayback({ mode: "playing", from: 0 })}><Play /> Replay</Button>
       </div>
       {look && <p className="text-muted-foreground">{look.shirt[0].toUpperCase() + look.shirt.slice(1)} shirt, {look.trousers} trousers{look.vehicle && `, ${look.vehicle} ${look.vehicleKind}`}.{look.changes && ` Later in a ${look.changed} shirt.`}</p>}
-      {simulated && <p className="muted mt-1">The people, movements{shots.length > 0 && ", images"} and live position are simulated.</p>}
+      {simulated && <p className="muted mt-1">The people, movements{shots.length > 0 && ", footage"} and live position are simulated.</p>}
       <ol ref={list} className="steps">
         {track.events.map((e, i) => {
           const now = i === step;
-          const shot = shots.findIndex((s) => s.step === i);
           const camera = cameras.find((c) => c.id === e.camera);
           const away = distance(incident, e.at);
           return (
@@ -69,7 +80,6 @@ export function CaseReplay({ incident, track, cameras, simulated, step, playback
               </button>
               {now && (
                 <div className="step-more">
-                  {shot >= 0 && <StillButton shot={shots[shot]} onOpen={() => setViewing(shot)} />}
                   <p>{e.street}{away < 5 ? ", at the scene" : `, ${formatDistance(away)} from the scene`}</p>
                   {camera && <p>{camera.osm ? "Real" : "Placeholder"} camera {camera.id}</p>}
                 </div>
@@ -95,5 +105,6 @@ export function CaseReplay({ incident, track, cameras, simulated, step, playback
         />
       )}
     </section>
+    </>
   );
 }

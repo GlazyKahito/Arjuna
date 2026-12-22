@@ -9,13 +9,17 @@ import { readQuestion, type Found, type Show } from "@/lib/ask";
 import type { Camera } from "@/lib/cameras";
 import { CITY, CITY_BOUNDS, GROUPS, HEAT_RAMP, MAP_BOUNDS, PLACE, RADII, STREET_RAMP } from "@/lib/config";
 import { clockAt, longDate, shortDate, toDay } from "@/lib/dates";
-import { FIELDS, START, onStreet, passes, type Field, type FilterState } from "@/lib/filters";
+import { FIELDS, FIRST, START, newest, onStreet, passes, type Field, type FilterState } from "@/lib/filters";
 import { Locator, distance, formatDistance, type LngLat, type Station, type StreetData } from "@/lib/geo";
 import { datasetFromCsv } from "@/lib/import-csv";
 import { byDay, byHour, rank } from "@/lib/stats";
-import { StreetNetwork, placeName, simulateTrack, trackEnd, type Landmark, type Surroundings, type Track } from "@/lib/track";
+import { CAMERA } from "@/lib/timeline";
+import { StreetNetwork, placeName, simulateTrack, type Landmark, type Surroundings, type Track } from "@/lib/track";
 import type { Dataset, Incident, Place } from "@/lib/types";
+import { send } from "@/lib/chats";
+import { AnswerPanel } from "./AnswerPanel";
 import { AskBox } from "./AskBox";
+import { CameraView } from "./CameraView";
 import { CaseReplay } from "./CaseReplay";
 import type { Bounds, MapMode, Pin } from "./CrimeMap";
 import { DailyChart, HourGrid, Ranks } from "./charts";
@@ -24,7 +28,6 @@ import { Coordinates, DetailHead, IncidentFacts, IncidentRows, IncidentTable, De
 import { ReportDialog, type ReportDraft } from "./ReportDialog";
 import { Segmented } from "./Segmented";
 import { MenuButton, Shell, closeDrawer } from "./Shell";
-import { StepStill } from "./Stills";
 import type { Playback, Suspect } from "./TrackPlayer";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -52,6 +55,10 @@ const inside = (i: LngLat, b: Bounds) => i.lat >= b.south && i.lat <= b.north &&
 const toBounds = ([west, south, east, north]: typeof MAP_BOUNDS): Bounds => ({ west, south, east, north });
 const HOME = toBounds(MAP_BOUNDS);
 const CITY_BOX = toBounds(CITY_BOUNDS);
+/** Questions to be told about in words, not shown as a count on the map. */
+const TOLD = /\b(what happened|how did|how was|how were|why|timeline|step by step|explain|describe|tell me|summar(y|ise|ize))\b/i;
+/** All that is typed around a case number when somebody only wants to open it. */
+const OPENING = /\b(open|show|find|see|watch|play|go|to|me|the|what|is|on|from|case|number|camera|live|footage|feed|view|now|right|please)\b|[^a-z0-9]/gi;
 const calm = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 const VIEWS = [
@@ -151,7 +158,7 @@ export default function Dashboard() {
   const [attempt, setAttempt] = useState(0);
   const [imported, setImported] = useState<Dataset | null>(null);
   const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);
-  const [filters, setFilters] = useState(START);
+  const [filters, setFilters] = useState(FIRST);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [at, setAt] = useState<number | null>(null);
   const [view, setView] = useState<View>("incidents");
@@ -171,6 +178,9 @@ export default function Dashboard() {
   const [placing, setPlacing] = useState(false);
   const [focus, setFocus] = useState<Bounds | null>(null);
   const [draft, setDraft] = useState<ReportDraft | null>(null);
+  /** The chat whose answer is shown over the question box. */
+  const [talk, setTalk] = useState<string | null>(null);
+  const second = useRef(0);
   const file = useRef<HTMLInputElement>(null);
   const page = useRef<HTMLElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -186,7 +196,21 @@ export default function Dashboard() {
       getJson<Camera[]>("/geo/cameras.json", signal),
       getJson<{ roads: number[][]; landmarks: Landmark[] }>("/geo/vidyavihar.json", signal),
     ]).then(
-      ([streets, stations, dataset, cameras, { roads, landmarks }]) => { setGeo({ locator: new Locator(streets), stations, cameras, landmarks, network: new StreetNetwork(roads) }); setFeed(dataset); },
+      ([streets, stations, dataset, cameras, { roads, landmarks }]) => {
+        const locator = new Locator(streets);
+        setGeo({ locator, stations, cameras, landmarks, network: new StreetNetwork(roads) });
+        setFeed(dataset);
+        // A link from a chat names a case or a camera.
+        const link = new URLSearchParams(window.location.search);
+        const camera = cameras.find((c) => c.id === link.get("camera"));
+        const found = dataset.incidents.find((i) => i.caseNumber === link.get("case"));
+        if (camera) { setSelection({ kind: "camera", camera }); setFocus(boxOf([camera])); }
+        if (found) {
+          const incident: Incident = { ...found, ...(found.lat !== null && found.lng !== null ? locator.locate({ lng: found.lng, lat: found.lat }) : NOWHERE) };
+          setSelection({ kind: "incidents", key: incident.id, title: incident.offence, items: [incident], open: incident });
+        }
+        if (camera || found) window.history.replaceState(null, "", window.location.pathname);
+      },
       (e) => { if (!signal.aborted) { console.error(e); setError(true); } },
     );
     return () => controller.abort();
@@ -218,7 +242,8 @@ export default function Dashboard() {
     const days = Math.min(filters.days || data.days, data.days);
     const from = to - days + 1;
     const base = incidents.filter((i) => toDay(i.date) >= from);
-    return { from, to, days, base, shown: base.filter((i) => passes(i, filters)) };
+    const passing = base.filter((i) => passes(i, filters));
+    return { from, to, days, base, shown: filters.latest ? newest(passing, filters.latest) : passing };
   }, [data, incidents, filters]);
 
   const shown = slice?.shown ?? NONE;
@@ -235,7 +260,7 @@ export default function Dashboard() {
     const groups = slice.base.filter((i) => passes(i, { ...filters, offence: "" }, "groups") && inScope(i));
     const known = counted.filter((i) => i.detected !== null);
     // The period against the one before it, or the last week against the week before when the records end there.
-    const span = slice.days * 2 <= data.days ? slice.days : slice.days >= 14 ? 7 : 0;
+    const span = filters.latest ? 0 : slice.days * 2 <= data.days ? slice.days : slice.days >= 14 ? 7 : 0;
     const during = (from: number, to: number) => incidents.filter((i) => { const day = toDay(i.date); return day >= from && day <= to && passes(i, filters) && inScope(i); }).length;
     return {
       counted,
@@ -280,6 +305,8 @@ export default function Dashboard() {
   }, []);
   /** Opens one case on the map, from wherever it was listed. */
   const openCase = (i: Incident) => {
+    setReplay(null);
+    setReached(null);
     showIncidents([i]);
     setPlacing(false);
     // The replay frames its own trail. A case without one has to be brought into sight here.
@@ -381,12 +408,38 @@ export default function Dashboard() {
     if (!data || !geo) return false;
     const r = readQuestion(question, { places, offences: names.offences, cases: names.cases });
     const found = r.caseNumber && incidents.find((i) => i.caseNumber === r.caseNumber);
-    if (found) { setNotice(null); openCase(found); return true; }
-    if (r.cannot) { setNotice({ text: r.cannot, bad: true }); return false; }
-    if (!r.understood) {
-      setNotice({ text: "That did not match anything. Name a crime, a place, a time or a case number.", bad: true });
-      return false;
+    if (found) {
+      setNotice(null);
+      openCase(found);
+      if (imported || !question.replace(new RegExp(found.caseNumber, "i"), "").replace(OPENING, "")) return true;
     }
+    const id = question.match(CAMERA)?.[0].toUpperCase();
+    if (id && geo.cameras.some((c) => c.id === id)) {
+      setNotice(null);
+      openName(id);
+      if (!question.replace(new RegExp(id, "i"), "").replace(OPENING, "")) { setTalk(null); return true; }
+    }
+    // The word rules answer what they understand completely, on the map. Claude answers the rest.
+    const partly = !r.understood || r.cannot !== null || r.others.length > 0 || r.unused.length > 0;
+    if (found || id || partly || TOLD.test(question) || (r.refine && talk)) {
+      if (imported) {
+        // An imported file may hold real records, and those are never sent anywhere.
+        if (r.understood && !r.cannot) return askMap(question, r);
+        if (r.cannot) { setNotice({ text: `${r.cannot} An imported file stays on this computer, so Claude cannot answer it either.`, bad: true }); return false; }
+        setNotice({ text: "Only simple questions work with an imported file, because its records are never sent to Claude. Name a crime, a place, a time or a case number.", bad: true });
+        return false;
+      }
+      setNotice(null);
+      setTalk(send(talk, question, (found || (selection?.kind === "incidents" ? selection.open : null))?.caseNumber));
+      return true;
+    }
+    return askMap(question, r);
+  }
+
+  /** Answers with the filters, the map and a count. */
+  function askMap(question: string, r: ReturnType<typeof readQuestion>): boolean {
+    if (!data || !geo) return false;
+    setTalk(null);
     const station = r.place?.kind === "Police station" ? r.place.name : "";
     if (r.place && station && !r.show && !r.refine && !r.unused.length && !Object.keys(r.part).length) { setNotice(null); find(r.place); return true; }
 
@@ -423,11 +476,21 @@ export default function Dashboard() {
     return true;
   }
 
+  /** Opens a case or camera that an answer names. */
+  const openName = (name: string) => {
+    const incident = incidents.find((i) => i.caseNumber === name);
+    const own = geo?.cameras.find((c) => c.id === name);
+    if (incident) openCase(incident);
+    else if (own) { if (view === "table") setView("incidents"); setSelection({ kind: "camera", camera: own }); setFocus(boxOf([own])); }
+    else setNotice({ text: `${name} is not in the records.`, bad: true });
+  };
+
   const goTo = (t: Turn) => { setAt(t.id); setWide(false); showRanking(t.show, t.by); apply({ ...t, asked: true }, t.view); closeDrawer(); };
-  const startAgain = () => { setAt(null); setWide(false); apply({ filters: start, pin: null, onlyInView: false }, "incidents"); setFocus(homeOf(imported)); };
+  const startAgain = () => { setAt(null); setWide(false); apply({ filters: imported ? start : FIRST, pin: null, onlyInView: false }, "incidents"); setFocus(homeOf(imported)); };
 
   function showDataset(dataset: Dataset | null, first: FilterState) {
     setImported(dataset);
+    setTalk(null);
     setFilters(first);
     setTurns([]);
     setAt(null);
@@ -455,27 +518,30 @@ export default function Dashboard() {
   const track = open ? trackOf(open) : null;
   const suspect = open && hasPoint(open) && track ? { incident: open, track } : null;
   const tracking = Boolean(suspect) && view !== "table";
-  // Opens on where things stand now: the live position, or the end of the trail.
-  const atRest = useMemo<Playback>(() => ({ mode: track?.live.length ? "live" : "paused", from: track ? trackEnd(track) : 0 }), [track]);
+  // A case opens by playing what happened from the start.
+  const atRest = useMemo<Playback>(() => ({ mode: track && calm() ? "paused" : "playing", from: 0 }), [track]);
   const playback = open && replay?.id === open.id ? replay.playback : atRest;
-  const step = !track ? 0 : open && reached?.id === open.id ? reached.step : track.live.length ? track.events.length : track.events.length - 1;
+  const step = open && reached?.id === open.id ? reached.step : 0;
   const seenBy = useMemo(() => track?.events.flatMap((e) => e.camera ?? []) ?? NO_IDS, [track]);
+  const running = playback.mode === "playing";
+  /** How far into the clip of its step the replay is. A step that is only being looked at plays over and over. */
+  const secondNow = useCallback(() => (running ? second.current : null), [running]);
   const setPlayback = (next: Playback) => {
     if (!open) return;
     setReplay({ id: open.id, playback: next });
     if (view === "table") setView("incidents");
   };
 
-  const [suspects, atLarge] = useMemo(() => [shown, incidents].map((list) => {
+  const suspects = useMemo(() => {
     const found: Suspect[] = [];
-    for (const incident of list) {
+    for (const incident of shown) {
       if (found.length === TRACKED) break;
       if (incident.detected !== false || !hasPoint(incident)) continue;
       const own = trackOf(incident);
       if (own?.live.length) found.push({ incident, track: own });
     }
     return found;
-  }), [shown, incidents, trackOf]);
+  }, [shown, trackOf]);
 
   const ringed = useMemo<LngLat[]>(() => {
     if (!selection) return NO_POINTS;
@@ -515,7 +581,7 @@ export default function Dashboard() {
       ].filter((v): v is string => Boolean(v)).slice(0, 3);
     }
     const offence = (pattern: RegExp, other: string) => (names.offences.find((o) => pattern.test(o)) ?? other).toLowerCase();
-    return [`Where does ${offence(/^robbery/i, names.offences[0])} happen?`, `When is ${offence(/^theft/i, names.offences.at(-1)!)} most common?`, "How does this week compare?"];
+    return [`Where does ${offence(/^robbery/i, names.offences[0])} happen?`, `When is ${offence(/^theft/i, names.offences.at(-1)!)} most common?`, "What happened in the latest robbery?"];
   }
 
   // The one that backs up the answer comes first, then the one of about the same height, so that the pairs line up.
@@ -565,21 +631,11 @@ export default function Dashboard() {
   return (
     <Shell
       page="map"
-      onNew={startAgain}
+      onAgain={startAgain}
       lists={<>
-        {atLarge.length > 0 && (
-          <section>
-            <h2>At large</h2>
-            <ul>
-              {atLarge.map(({ incident: i }) => (
-                <li key={i.id}><button type="button" className="side-item" aria-current={open?.id === i.id || undefined} onClick={() => openCase(i)}><b className="live-dot" /><span>{i.offence}</span><small>{(i.street || i.area).split(", ")[0]}</small></button></li>
-              ))}
-            </ul>
-          </section>
-        )}
         {turns.length > 0 && (
           <section>
-            <h2>Questions</h2>
+            <h2>Asked on the map</h2>
             <ul>
               {[...turns].reverse().map((t) => (
                 <li key={t.id}><button type="button" className="side-item" title={t.question} aria-current={t.id === at || undefined} onClick={() => goTo(t)}><span className="truncate">{t.question}</span></button></li>
@@ -605,28 +661,36 @@ export default function Dashboard() {
         <div className="page-in">
           <header className="page-head">
             <MenuButton />
-            <h1>{turn ? turn.question : facts ? capital(`${facts.counted.length ? n(facts.counted.length) : "no"} ${crimeText(filters, facts.counted.length)}`) : PLACE}</h1>
+            <h1 className="map-title">{turn ? turn.question : facts ? capital(`${facts.counted.length ? n(facts.counted.length) : "no"} ${crimeText(filters, facts.counted.length)}`) : PLACE}</h1>
           </header>
 
           <div className="reply" aria-live="polite">
-            {reply ? <p key={at ?? 0}>{turn && <strong>{reply.lead}</strong>} {reply.rest}{imported && ` Up to ${longDate(toDay(imported.through))}.`}</p> : loading ? <p><Spinner className="inline" /> Loading</p> : null}
+            {!turn && filters.latest && !imported ? <p>The {filters.latest} newest crimes in the records. Pick a longer period above to see more.</p> : reply ? <p key={at ?? 0}>{turn && <strong>{reply.lead}</strong>} {reply.rest}{imported && ` Up to ${longDate(toDay(imported.through))}.`}</p> : loading ? <p><Spinner className="inline" /> Loading</p> : null}
             {turn?.note && <p className="muted">{turn.note}</p>}
+            {!turn && !imported && !selection && !replay && (
+              <ol className="how">
+                <li>Click a crime on the map to replay it and follow the suspect from camera to camera.</li>
+                <li>Click a camera to watch it live or up to 15 minutes back.</li>
+                <li>Ask anything in the box below.</li>
+              </ol>
+            )}
             {drifted && <p className="muted">Filters changed. <button type="button" className="text-button" onClick={() => apply(turn, view)}><Undo2 /> Undo</button></p>}
           </div>
 
           <FilterBar
             filters={filters}
-            stations={names.stations}
-            offences={stats?.ranked.offence ?? []}
+            ranked={stats?.ranked ?? null}
+            counted={stats?.counted.length ?? 0}
             groupCounts={stats?.groupCounts ?? null}
             imported={Boolean(imported)}
             through={data ? longDate(toDay(data.through)) : ""}
             onlyInView={onlyInView}
             pinned={pin ? `${metres(pin.radius)} around ${pin.name || "pin"}` : ""}
             onChange={change}
+            onPlace={choose}
             onOnlyInView={setOnlyInView}
             onUnpin={() => setPin(null)}
-            onClear={() => apply({ filters: { ...start, days: filters.days }, pin: null, onlyInView: false }, view)}
+            onClear={() => apply({ filters: { ...start, days: filters.days, latest: filters.latest }, pin: null, onlyInView: false }, view)}
           />
 
           <div ref={stage} className={hasDetails ? "stage with-details" : "stage"}>
@@ -686,7 +750,6 @@ export default function Dashboard() {
                 </div>
               </div>
 
-              {tracking && suspect && <StepStill incident={suspect.incident} track={suspect.track} step={step} />}
               {placing && <p className="map-hint" role="status">Click the map to place the pin</p>}
               {!tracking && shown.length > 0 && (view === "heatmap" || (view === "streets" && busiest > 0)) && (
                 <p className="map-key num">
@@ -712,6 +775,7 @@ export default function Dashboard() {
                   step={step}
                   streetAt={(point) => placeName(point, geo)}
                   onPlayback={setPlayback}
+                  onSecond={(s) => { second.current = s; }}
                   onStep={(index) => setReached({ id: suspect.incident.id, step: index })}
                 />
               )}
@@ -740,7 +804,7 @@ export default function Dashboard() {
                     {open ? (
                       <>
                         {suspect && geo
-                          ? <CaseReplay key={suspect.incident.id} incident={suspect.incident} track={suspect.track} cameras={geo.cameras} simulated={simulated} step={step} playback={playback} started={replay?.id === suspect.incident.id} onPlayback={setPlayback} />
+                          ? <CaseReplay key={suspect.incident.id} incident={suspect.incident} track={suspect.track} cameras={geo.cameras} simulated={simulated} step={step} playback={playback} started={running || replay?.id === suspect.incident.id} onPlayback={setPlayback} secondNow={secondNow} />
                           : <section><p className="muted">No movement record for this incident.</p></section>}
                         {hasPoint(open) && geo && <NearestStations at={open} stations={geo.stations} onReport={(s) => reportIncident(open, s)} />}
                         <IncidentFacts incident={open} />
@@ -767,6 +831,7 @@ export default function Dashboard() {
                   <div>
                     <DetailHead title={`Camera ${camera.id}`} back={selection.back && (() => setSelection(selection.back!))} onClose={() => setSelection(null)}>
                       <p className="mt-1">{placeName(camera, geo) || CITY}</p>
+                      {simulated ? <CameraView key={camera.id} camera={camera} street={placeName(camera, geo) || CITY} /> : <p className="muted mt-3">No video feed is connected.</p>}
                       <dl className="facts mt-3">
                         <dt>Source</dt>
                         <dd>{camera.osm ? <a className="link" href={`https://www.openstreetmap.org/${camera.osm}`} target="_blank" rel="noreferrer">Real, mapped on OpenStreetMap <ExternalLink className="inline size-3" /></a> : "Placeholder for this demo"}</dd>
@@ -776,7 +841,6 @@ export default function Dashboard() {
                         {camera.online !== undefined && <><dt>Status</dt><dd>{camera.online ? "Online" : "Offline"}</dd></>}
                         <dt>Coordinates</dt><dd><Coordinates at={camera} /></dd>
                       </dl>
-                      <p className="muted mt-3">No video feed is connected.</p>
                     </DetailHead>
                     <section>
                       <div className="section-head"><h3>Suspects seen on it</h3><span className="muted num">{sightings.length}{simulated && sightings.length > 0 && ", simulated"}</span></div>
@@ -822,11 +886,6 @@ export default function Dashboard() {
           {stats && !wide && (
             <div className="evidence">
               <div className="figures-line">
-                <dl className="figures">
-                  <div><dt>Incidents</dt><dd>{n(stats.counted.length)}</dd></div>
-                  <div><dt>Detected</dt><dd>{stats.detected === null ? "–" : `${Math.round(stats.detected * 100)}%`}</dd></div>
-                  <div><dt>Per day</dt><dd>{(stats.counted.length / stats.days.length).toFixed(1)}</dd></div>
-                </dl>
                 <Tool label="Figures as tables" icon={<Table2 />} active={asTable} onClick={() => setAsTable(!asTable)} />
               </div>
               {stats.unmapped > 0 && <p className="muted">{n(stats.unmapped)} without coordinates: counted here, but not on the map.</p>}
@@ -844,19 +903,11 @@ export default function Dashboard() {
               <Button variant="ghost" size="icon-sm" aria-label="Dismiss" onClick={() => setNotice(null)}><X /></Button>
             </div>
           )}
-          <AskBox places={places} cases={names.cases} ideas={notice ? [] : ideasNow()} disabled={!data} onAsk={ask} onPlace={find} onCase={(number) => { const i = incidents.find((x) => x.caseNumber === number); if (i) { setNotice(null); openCase(i); } }} onImport={() => file.current?.click()} />
+          {talk && !notice && <AnswerPanel id={talk} onOpen={openName} onClose={() => setTalk(null)} />}
+          <AskBox places={places} cases={names.cases} ideas={notice || talk ? [] : ideasNow()} disabled={!data} onAsk={ask} onPlace={find} onCase={(number) => { const i = incidents.find((x) => x.caseNumber === number); if (i) { setNotice(null); openCase(i); } }} onImport={() => file.current?.click()} />
           <p className="dock-note">
-            {imported && <span className="dock-file">{imported.sourceName} <button type="button" className="text-button" onClick={() => { showDataset(null, START); setNotice(null); }}>Back to sample data</button></span>}
-            {simulated && (
-              <Popover>
-                <PopoverTrigger className="made-up">Simulated data</PopoverTrigger>
-                <PopoverContent side="top" align="center" className="w-72 p-4">
-                  <p><strong className="font-semibold">Made up:</strong> incidents, suspects, their movements and live positions, and the white cameras.</p>
-                  <p className="mt-2"><strong className="font-semibold">Real:</strong> streets, police stations and the black cameras.</p>
-                </PopoverContent>
-              </Popover>
-            )}
-            <span>Counted by fixed rules, not AI</span>
+            {imported && <span className="dock-file">{imported.sourceName} <button type="button" className="text-button" onClick={() => { showDataset(null, FIRST); setNotice(null); }}>Back to sample data</button></span>}
+            <span>Built by Team Rocket</span>
           </p>
         </div>
       </main>

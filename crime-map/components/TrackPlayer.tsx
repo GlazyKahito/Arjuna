@@ -5,7 +5,7 @@ import { Pause, Play, Radio } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { clockAt } from "@/lib/dates";
 import type { LngLat } from "@/lib/geo";
-import { liveAt, stepAt, trackAt, trackEnd, type Track } from "@/lib/track";
+import { liveAt, minuteAfter, secondOf, stepAt, trackAt, trackEnd, type Track } from "@/lib/track";
 import type { Incident } from "@/lib/types";
 import { Button } from "./ui/button";
 import { Slider } from "./ui/slider";
@@ -14,8 +14,6 @@ import { Slider } from "./ui/slider";
 export type Playback = { mode: "live" | "playing" | "paused"; from: number };
 export type Suspect = { incident: Incident & LngLat; track: Track };
 
-/** Seconds a whole replay takes at normal speed. */
-const FULL = 28;
 const SPEEDS = [1, 2, 4, 0.5];
 /** Live positions run on the page clock, so a suspect is in the same place in every view. */
 const liveSeconds = (now: number) => 60 + now / 1000;
@@ -46,10 +44,12 @@ type PlayerProps = {
   streetAt: (at: LngLat) => string;
   onPlayback: (next: Playback) => void;
   onStep: (index: number) => void;
+  /** Told on every frame how far the clip of the step is, for the footage beside the map. */
+  onSecond: (second: number) => void;
 };
 
 /** Draws one suspect's movements and plays them back. Give it the incident's id as key. */
-export function TrackPlayer({ map, incident, track, playback, step, streetAt, onPlayback, onStep }: PlayerProps) {
+export function TrackPlayer({ map, incident, track, playback, step, streetAt, onPlayback, onStep, onSecond }: PlayerProps) {
   const end = trackEnd(track);
   const canLive = track.live.length > 0;
   const { mode } = playback;
@@ -58,13 +58,13 @@ export function TrackPlayer({ map, incident, track, playback, step, streetAt, on
   const [where, setWhere] = useState("");
   const minute = useRef(playback.from);
   const suspect = useRef<{ marker: Marker; text: HTMLElement; element: HTMLElement } | null>(null);
-  const latest = useRef({ onPlayback, onStep, streetAt });
-  useEffect(() => { latest.current = { onPlayback, onStep, streetAt }; });
+  const latest = useRef({ onPlayback, onStep, onSecond, streetAt });
+  useEffect(() => { latest.current = { onPlayback, onStep, onSecond, streetAt }; });
 
   useEffect(() => {
     const { element, text } = marker("div", "");
     suspect.current = { marker: new Marker({ element }).setLngLat([incident.lng, incident.lat]).addTo(map), text, element };
-    draw(map, "scene", [{ type: "Feature", geometry: { type: "Point", coordinates: [incident.lng, incident.lat] }, properties: {} }]);
+    draw(map, "scene", [{ type: "Feature", geometry: { type: "Point", coordinates: [incident.lng, incident.lat] }, properties: { label: `${clockAt(incident.time, 0)} ${incident.offence}` } }]);
     // The details have just taken some of the map's width.
     map.resize();
     const now = liveAt(track, liveSeconds(performance.now()));
@@ -79,7 +79,7 @@ export function TrackPlayer({ map, incident, track, playback, step, streetAt, on
   // Numbered stops along the way. The ones still to come are faint.
   useEffect(() => {
     draw(map, "stops", track.events.flatMap((e, i) =>
-      e.at.lng === incident.lng && e.at.lat === incident.lat ? [] : [{ type: "Feature" as const, geometry: { type: "Point" as const, coordinates: [e.at.lng, e.at.lat] }, properties: { n: i + 1, reached: i <= step, now: i === step } }]));
+      e.at.lng === incident.lng && e.at.lat === incident.lat ? [] : [{ type: "Feature" as const, geometry: { type: "Point" as const, coordinates: [e.at.lng, e.at.lat] }, properties: { n: i + 1, label: `${clockAt(incident.time, e.minute)} ${e.title}`, reached: i <= step, now: i === step } }]));
   }, [map, incident, track, step]);
 
   useEffect(() => {
@@ -94,7 +94,8 @@ export function TrackPlayer({ map, incident, track, playback, step, streetAt, on
 
     const tick = (now: number) => {
       if (!alive(map)) return;
-      if (mode === "playing") minute.current = Math.min(end, minute.current + (Math.min(now - before, 100) / 1000) * speed * (end / FULL));
+      if (mode === "playing") minute.current = minuteAfter(track, minute.current, (Math.min(now - before, 100) / 1000) * speed);
+      latest.current.onSecond(secondOf(track, minute.current));
       before = now;
       const live = mode === "live" ? liveAt(track, liveSeconds(now)) : null;
       const replay = trackAt(track, live ? end : minute.current);

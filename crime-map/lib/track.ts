@@ -7,7 +7,7 @@ import type { Incident } from "./types.ts";
 export type StillShot =
   | "wait" | "take" | "demand" | "approach" | "alarm" | "parked" | "start" | "watch" | "window" | "rucksack" | "riders" | "snatch"
   | "group" | "shop" | "meet" | "envelope" | "crowd" | "stones" | "scatter" | "argument" | "flees" | "helped" | "officers"
-  | "move" | "call" | "changed" | "detained";
+  | "move" | "call" | "changed" | "detained" | "street";
 type Leaves = "on foot" | "by motorcycle" | "by car";
 
 /** What a simulated camera image of a step shows. */
@@ -311,6 +311,33 @@ export function simulateTrack(incident: Incident & LngLat, around: Surroundings)
 export const trackEnd = (track: Track) => track.points[track.points.length - 1][2];
 /** The last event that has happened by a minute. */
 export const stepAt = (track: Track, minute: number) => Math.max(0, track.events.findLastIndex((e) => e.minute <= minute + 1e-6));
+
+/** Seconds a replay spends on each step, so that there is time to watch it happen. */
+export const CLIP = 5;
+
+/** Second of a step's clip that shows a minute. */
+export function secondOf(track: Track, minute: number): number {
+  const i = stepAt(track, minute);
+  const from = track.events[i].minute, to = track.events[i + 1]?.minute ?? trackEnd(track);
+  return to > from ? Math.min(1, (minute - from) / (to - from)) * CLIP : CLIP;
+}
+
+/** The minute a replay has reached `seconds` after it was at `minute`. Each step takes as long as the others, however far apart they were. */
+export function minuteAfter(track: Track, minute: number, seconds: number): number {
+  const { events } = track;
+  const end = trackEnd(track);
+  while (seconds > 0 && minute < end) {
+    const i = stepAt(track, minute);
+    const from = events[i].minute, to = events[i + 1]?.minute ?? end;
+    if (to <= from) return end;
+    const rate = (to - from) / CLIP;
+    const left = (to - minute) / rate;
+    if (seconds < left) return minute + seconds * rate;
+    seconds -= left;
+    minute = to;
+  }
+  return Math.min(minute, end);
+}
 
 /** Position at a minute, and the path walked to get there. */
 export function trackAt(track: Track, minute: number): { at: LngLat; done: [number, number][]; ahead: [number, number][] } {

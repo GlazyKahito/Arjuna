@@ -11,6 +11,8 @@ export const FIELDS: Field[] = ["offence", "station", "street", "area"];
 export type FilterState = Record<Field, string> & {
   /** Counted back from the last day in the data. 0 means everything. */
   days: number;
+  /** Only the newest this many, after the other filters. 0 for all of them. */
+  latest: number;
   groups: Group[];
   detected: "" | "yes" | "no";
   /** First hour, and the hour it ends before. Runs over midnight when the second is smaller. */
@@ -18,7 +20,13 @@ export type FilterState = Record<Field, string> & {
   /** Monday is 0. Empty means every day. */
   weekdays: number[];
 };
-export const START: FilterState = { days: 90, groups: GROUPS.map((g) => g.id), offence: "", station: "", street: "", area: "", detected: "", hours: null, weekdays: [] };
+export const START: FilterState = { days: 90, latest: 0, groups: GROUPS.map((g) => g.id), offence: "", station: "", street: "", area: "", detected: "", hours: null, weekdays: [] };
+/** What the map opens on: a handful of the newest, so the first screen is readable. Questions still search every day kept. */
+export const FIRST: FilterState = { ...START, latest: 6 };
+
+/** The newest `count` incidents, newest first. */
+export const newest = <T extends { date: string; time: string | null }>(list: T[], count: number) =>
+  [...list].sort((a, b) => `${b.date} ${b.time ?? ""}`.localeCompare(`${a.date} ${a.time ?? ""}`)).slice(0, count);
 
 export const TIMES: { label: string; hours: [number, number] }[] = [
   { label: "Morning", hours: [5, 12] },
@@ -42,4 +50,4 @@ export function passes(i: Incident, f: FilterState, skip?: Field | "groups"): bo
     && FIELDS.every((k) => k === skip || !f[k] || (k === "street" ? onStreet(i.street, f.street) : i[k] === f[k]));
 }
 
-export const isFiltered = (f: FilterState) => JSON.stringify({ ...f, days: 0 }) !== JSON.stringify({ ...START, days: 0 });
+export const isFiltered = (f: FilterState) => JSON.stringify({ ...f, days: 0, latest: 0 }) !== JSON.stringify({ ...START, days: 0 });

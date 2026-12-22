@@ -23,7 +23,7 @@ type Props = {
   onImport: () => void;
 };
 
-/** Takes a question, or the name of a place or case. Everything typed stays in the browser. */
+/** Takes a question, or the name of a place or case. What the word rules cannot answer goes to Claude. */
 export function AskBox({ places, cases, ideas, disabled, onAsk, onPlace, onCase, onImport }: Props) {
   const [text, setText] = useState("");
   const [open, setOpen] = useState(false);
@@ -90,7 +90,7 @@ export function AskBox({ places, cases, ideas, disabled, onAsk, onPlace, onCase,
           ref={box}
           rows={1}
           value={text}
-          placeholder="Ask about crimes or places"
+          placeholder="Ask anything"
           aria-label="Ask a question, or find a place or case"
           role="combobox"
           aria-expanded={showing}

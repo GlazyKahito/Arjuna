@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { answer, busiestHours, crimeText, scopeText } from "./answer.ts";
 import { readQuestion, type Vocabulary } from "./ask.ts";
-import { START, inHours, isFiltered, passes } from "./filters.ts";
+import { FIRST, START, inHours, isFiltered, newest, passes } from "./filters.ts";
 import type { Incident } from "./types.ts";
 
 const words: Vocabulary = {
@@ -124,4 +124,12 @@ test("answers say what was counted", () => {
   assert.equal(answer("trend", "street", facts).lead, "The last 7 days had 1, 1 fewer than the 7 days before.");
   assert.equal(answer("status", "street", facts).lead, "0% are detected: 0 of 3.");
   assert.match(answer("count", "street", { ...facts, counted: [] }).lead, /^No incidents in Bandra/);
+});
+
+test("the map can show only the newest few", () => {
+  const at = (date: string, time: string | null) => ({ date, time });
+  const list = [at("2026-12-01", "09:00"), at("2026-12-03", null), at("2026-12-03", "22:10"), at("2026-11-30", "23:59")];
+  assert.deepEqual(newest(list, 2), [at("2026-12-03", "22:10"), at("2026-12-03", null)]);
+  assert.equal(newest(list, 9).length, 4);
+  assert.ok(!isFiltered(FIRST));
 });

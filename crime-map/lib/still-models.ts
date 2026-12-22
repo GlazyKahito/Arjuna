@@ -176,11 +176,41 @@ const POSES: Record<Pose, Posture> = {
 
 export type Dress = { shirt: string; trousers: string; bag?: string; helmet?: string; cap?: string };
 
+type Joints = THREE.Object3D[];
+type Rig = { pose: Pose; legs: Joints; knees: Joints; arms: Joints; elbows: Joints; lean: number };
+
+/** How fast a pose carries a figure forward, in metres a second. */
+export const PACES: Partial<Record<Pose, number>> = { walk: 1.25, run: 3.2 };
+
+/** Puts a figure as it is after some seconds in its pose, or in another one. The legs keep up with the ground. */
+export function animate(figure: THREE.Object3D, seconds: number, as?: Pose) {
+  const rig = figure.userData.rig as Rig | undefined;
+  if (!rig) return;
+  const pose = as ?? rig.pose;
+  const p = POSES[pose];
+  const { legs = [0, 0], knees = [0, 0], arms = [0, 0], elbows = [0, 0] } = p;
+  const pace = PACES[pose];
+  const beat = seconds * (pose === "run" ? 9.5 : 5.6);
+  for (const i of [0, 1] as const) {
+    const swing = Math.sin(beat + i * Math.PI);
+    const talk = pose === "argue" || pose === "raised" ? Math.sin(seconds * 6 + i * 1.7) * 0.32 : Math.sin(seconds * 1.4 + i) * 0.04;
+    const [leg, knee, arm, elbow] = pace
+      ? [swing * (pose === "run" ? 0.8 : 0.45), 0.1 + Math.max(0, Math.cos(beat + i * Math.PI)) * (pose === "run" ? 1.3 : 0.6), -swing * (pose === "run" ? 0.85 : 0.4), elbows[i]]
+      : [legs[i], knees[i], arms[i] + (pose === "ride" ? 0 : talk), elbows[i]];
+    rig.legs[i].rotation.x = -leg;
+    rig.knees[i].rotation.x = knee;
+    rig.arms[i].rotation.x = -arm - rig.lean;
+    rig.elbows[i].rotation.x = -elbow;
+  }
+}
+
 /** A figure 1.75 m tall, facing along z. */
 export function person(pose: Pose, dress: Dress): THREE.Group {
   const { legs = [0, 0], knees = [0, 0], arms = [0, 0], elbows = [0, 0], lean = 0, drop = 0 } = POSES[pose];
   const [cloth, cotton, skin, dark] = [paint(dress.shirt), paint(dress.trousers), paint("#8a6550"), paint("#201b19")];
   const root = new THREE.Group();
+  const rig: Rig = { pose, legs: [], knees: [], arms: [], elbows: [], lean };
+  root.userData.rig = rig;
   const hips = add(root, new THREE.Group(), 0, 0.93 - drop, 0);
   const limb = (parent: THREE.Object3D, x: number, y: number, turn: number, radius: number, length: number, material: THREE.Material) => {
     const joint = add(parent, new THREE.Group(), x, y, 0);
@@ -191,6 +221,7 @@ export function person(pose: Pose, dress: Dress): THREE.Group {
   for (const i of [0, 1]) {
     const thigh = limb(hips, i ? -0.1 : 0.1, 0, -legs[i], 0.082, 0.45, cotton);
     const shin = limb(thigh, 0, -0.43, knees[i], 0.062, 0.44, cotton);
+    rig.legs.push(thigh); rig.knees.push(shin);
     const shoe = add(shin, mesh(new THREE.CapsuleGeometry(0.048, 0.15, 4, 10), dark), 0, -0.45, 0.05);
     shoe.rotation.x = Math.PI / 2;
   }
@@ -208,6 +239,7 @@ export function person(pose: Pose, dress: Dress): THREE.Group {
     const shoulder = limb(trunk, i ? -0.225 : 0.225, 0.52, -arms[i] - lean, 0.052, 0.3, cloth);
     shoulder.rotation.z = i ? -0.09 : 0.09;
     const fore = limb(shoulder, 0, -0.28, -elbows[i], 0.042, 0.27, skin);
+    rig.arms.push(shoulder); rig.elbows.push(fore);
     add(fore, mesh(new THREE.SphereGeometry(0.047, 10, 8), skin), 0, -0.29, 0);
   }
   if (dress.bag) add(trunk, box(0.3, 0.4, 0.17, paint(dress.bag)), 0, 0.34, -0.2).rotation.x = 0.05;
