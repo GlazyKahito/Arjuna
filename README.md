@@ -1,4 +1,4 @@
-# Guardrails
+# Arjuna
 
 AI over CCTV cameras that are linked by location. Mark a person on one camera and the system keeps
 showing where they are as they move to the next cameras, including through a crowd.
@@ -12,7 +12,7 @@ Built on an Apple Silicon Mac, and also tested on Windows 11 with an NVIDIA GPU.
 On a Mac:
 
 ```sh
-git clone https://github.com/npmiaman/guardrails.git && cd guardrails
+git clone https://github.com/GlazyKahito/Arjuna.git && cd Arjuna
 python3.12 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ./get_weights.sh                              # ready-made models, about 500 MB
 .venv/bin/python eval/get_wildtrack.py        # demo videos, about 600 MB
@@ -25,8 +25,8 @@ On Windows, in PowerShell, outside OneDrive and similar synced folders. Skip the
 
 ```powershell
 winget install Gyan.FFmpeg                    # if you have no ffmpeg; then open a new window
-git clone https://github.com/npmiaman/guardrails.git
-cd guardrails
+git clone https://github.com/GlazyKahito/Arjuna.git
+cd Arjuna
 py -3.12 -m venv .venv
 .venv\Scripts\python -m pip install torch==2.14.1 torchvision==0.29.1 --index-url https://download.pytorch.org/whl/cu126
 .venv\Scripts\python -m pip install -r requirements.txt
