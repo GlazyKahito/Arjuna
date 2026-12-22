@@ -20,6 +20,9 @@ people in general, counting or profiling them, or identifying who they are. The 
 The audit log has no pictures or names, but it does show movements between cameras. It is kept by default because it is what
 answers a complaint; decide on a limit before real use.
 
+The predictor (`predict.py`) can learn from confirmed trips: two cameras, seconds, direction and way of travelling, no name, date or
+picture. Whoever uses it decides where they are kept. A camera with only one or two trips may still give one person's trip away.
+
 ## Who can see it
 Anyone who can use the computer it runs on. There is no login yet, nothing is encrypted, and nobody else can connect
 (see "Remote access" in [system.md](system.md)).
@@ -27,6 +30,9 @@ Anyone who can use the computer it runs on. There is no login yet, nothing is en
 ## What leaves the machine
 Nothing, unless you ask for it: `map_tiles` loads street maps from the address you give, which tells that server roughly where
 the cameras are. The demo turns this on, for a public square. Setting up downloads models and test data.
+
+Witness words, if something calls `witness.py`: the typed sentence goes to Anthropic, nothing else does. It is off by default. Leave out
+names, phone numbers and number plates.
 
 ## Before using real cameras
 None of this has been reviewed by a lawyer, and it must be before any pilot. In India that means the Digital Personal Data

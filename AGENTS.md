@@ -14,6 +14,7 @@ Read the spec for the part you are changing before you change it:
 | [specs/detection.md](specs/detection.md) | Alerts: road rules, hit-and-run, crime clips, number plates |
 | [specs/evaluation.md](specs/evaluation.md) | Test sets, commands, the scores to beat |
 | [specs/footage.md](specs/footage.md) | Checking it on film without labels, and how far that check can be trusted |
+| [specs/predict.md](specs/predict.md) | Which cameras to watch after somebody is lost, and how well that works |
 | [specs/privacy.md](specs/privacy.md) | What is stored and for how long, who sees it, permitted use |
 
 ## Commands
@@ -56,6 +57,7 @@ Keep the project out of OneDrive and similar synced folders: `.venv/`, `weights/
 | `guardrails/site.py` | One tracker in metres shared by all ground-calibrated cameras |
 | `guardrails/tracker.py` | Tracker for a single camera without ground calibration |
 | `guardrails/mesh.py` | Cases, camera graph, handoff between cameras. Pure logic, no video |
+| `guardrails/predict.py`, `guardrails/witness.py` | Which cameras to watch next, and a witness's words into fields (sends them to Claude; off by default). **Not used by the server yet** |
 | `guardrails/rules.py` | Zone, wrong-way and stopped alerts |
 | `guardrails/incidents.py`, `guardrails/plates.py` | Hit-and-run (off by default, see detection.md) and number plates (**not wired into the engine yet**) |
 | `guardrails/carmodel.py` | Likely brand and model of a car, a hint for the operator (off by default) |
