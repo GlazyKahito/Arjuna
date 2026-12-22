@@ -37,3 +37,20 @@ def test_people_who_look_alike_keep_their_numbers():
     on WILDTRACK, only 46% of sightings kept it here."""
     scores = [walk(s, 30, same=0.6) for s in range(4)]
     assert np.mean(scores) > 0.85, scores
+
+
+def test_people_and_vehicles_in_one_camera_each_keep_their_own_numbers():
+    """Two paths in one tracker: people (`_people`) and vehicles (`_things`, with the dense-traffic changes). A person
+    crossing between moving cars must not take a car's number or the other way round, and the vehicle path's check for
+    far-apart pairs must only look at vehicle tracks (person tracks have no `pos`)."""
+    tracker, fps, ids = Tracker(CAL), 2, {}
+    for i in range(16):
+        t = i / fps
+        cars = [(100 + 200 * t + 300 * n, 430 + 30 * n, 100) for n in range(3)]           # a queue in two lanes
+        dets = [{"kind": "vehicle", "conf": 0.8, "emb": None, "ground": None, "box": (x, y - h, x + 2.4 * h, y)} for x, y, h in cars]
+        x = 700 + 15 * t                                                                  # walks across among them
+        dets.append({"kind": "person", "conf": 0.8, "emb": None, "ground": None, "box": (x - 20, 300 + 20 * t, x + 20, 420 + 20 * t)})
+        for n, tid in enumerate(tracker.update(t, dets)):
+            ids.setdefault(n, set()).add(tid)
+    assert all(len(v) == 1 for v in ids.values()), ids
+    assert len(set.union(*ids.values())) == 4, ids

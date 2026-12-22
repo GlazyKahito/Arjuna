@@ -29,7 +29,7 @@ A box with no usable ground position gets no number in a calibrated camera, so i
 `tracker.py` follows people all at once, by the log odds that each box is each person rather than somebody new: where their
 speed puts them, measured in their own heights (up and down the picture counts less), how tall they look, and their look.
 On the WILDTRACK tuning clip without its map, the share of tracks of 4 s or more that stayed on one person went from 31% to 73-79%
-(3 variations of the boxes). Settings in `tracker.py`; vehicles are followed as before (`_things`).
+(3 variations of the boxes). Settings in `tracker.py`; vehicles are followed separately (`_things`, see below), and only vehicle tracks are compared with vehicle boxes.
 
 ## People detector
 People come from a detector trained on crowds when `weights/crowd_yolo26s_safe.pt` is there (`python -I eval/convert_crowd.py
@@ -43,11 +43,17 @@ still come from the ordinary detector, which also takes over the vehicles, untyp
 - One frame's type flickers, so every frame votes, weighted by confidence, and the track carries the winner. The
   camera view and `/state` (alerts, cases, sightings) show it. Calibrated cameras share track numbers, so they vote together.
 - The type is information for the operator. Matching uses only "vehicle", and vehicles are still never followed automatically.
-- Typed vehicles are kept down to 32 px tall, for naming. Only from 64 px, three times, are they offered as matches.
+- All vehicles are followed down to 32 px tall (more in pictures over 1080 high, `vehicle_px`). Only from 64 px, three times, are they offered as matches.
 - `Engine.vote(cam, track, "model", name, weight)` is where a make-and-model recogniser adds its opinion.
 
 In a camera without ground calibration, a vehicle seen before may be 0.3 m plus 0.4 m per second from where its speed
-puts it (one standard deviation), and a new one eight times that per second, because its speed is not known yet.
+puts it (one standard deviation), and a new one eight times that per second, because its speed is not known yet. That
+stops growing after 0.5 s unseen (`SETTLED`). A box that overlaps where the track was heading counts for it (`OVERLAP`):
+cars in neighbouring lanes are close in metres but rarely overlap the wrong one's box.
+
+The detector keeps a box per class, so one vehicle could come as both car and truck, with two numbers. `one_box_each`
+keeps the surer one where two vehicle boxes overlap by half, or one lies 85% inside the other and is at least 0.3 of
+its size (a motorbike in front of a bus stays).
 
 ## Requirements
 - Walking or running up to 5 m/s, at 2, 3 or 5 frames a second, through a crowd of 25: the same number

@@ -8,24 +8,37 @@ import csv, glob, os, pickle, sys
 from collections import defaultdict
 sys.path[:0] = [os.path.dirname(__file__), os.path.dirname(os.path.dirname(__file__))]
 import cv2, numpy as np
-from guardrails.engine import CALIBRATION
+from guardrails.engine import CALIBRATION, big_enough, one_box_each, vehicle_px
+from guardrails.vision import TYPES
 from guardrails.tracker import Tracker
-from motmetrics_small import counts, summary
-
-
-PX = {"coco": 64, "uvh": 32}      # smallest height the engine keeps
+from motmetrics_small import counts, iou, summary
 
 
 def truth(name):
-    out = defaultdict(lambda: ([], []))
+    """{frame: (vehicle numbers, their boxes, areas that nobody labelled)}"""
+    out = defaultdict(lambda: ([], [], []))
     if name == "vn":
         for r in csv.reader(open("data/traffic/vn/VNTraffic_GroundTruth.txt")):
             f, i, x, y, w, h = map(float, r[:6]); out[int(f)][0].append(int(i)); out[int(f)][1].append([x, y, x + w, y + h])
     else:
         for r in csv.DictReader(open(f"data/traffic/detrac/{name}/annotations.csv")):
             f = int(os.path.basename(r["filename"])[3:8])
-            out[f][0].append(int(float(r["target_id"]))); out[f][1].append([float(r[k]) for k in ("xmin", "ymin", "xmax", "ymax")])
+            box = [float(r[k]) for k in ("xmin", "ymin", "xmax", "ymax")]
+            if r["class"] == "ignored": out[f][2].append(box)
+            else: out[f][0].append(int(float(r["target_id"]))); out[f][1].append(box)
     return out
+
+
+def fair(true, got):
+    """Leave out what cannot be judged: boxes that are half or more in an area nobody labelled, unless they match a labelled vehicle."""
+    ids, boxes, areas = true
+    if areas and got:
+        b = np.array([b for _, b in got], float)
+        w = np.clip(np.minimum(b[:, None, 2:], np.array(areas)[None, :, 2:]) - np.maximum(b[:, None, :2], np.array(areas)[None, :, :2]), 0, None).prod(2)
+        hidden = w.sum(1) >= 0.5 * (b[:, 2:] - b[:, :2]).prod(1)
+        if boxes: hidden &= iou(b, boxes).max(1) < 0.5
+        got = [g for g, h in zip(got, hidden) if not h]
+    return ids, boxes, [i for i, _ in got], [b for _, b in got]
 
 
 def pictures(name):
@@ -39,25 +52,29 @@ def pictures(name):
 
 
 def detect(out):
-    from guardrails.vision import TYPES, Detector
+    from guardrails.vision import Detector
     d, res = Detector(), {}
     for split, name in [*(l.split() for l in open("data/traffic/detrac/split.txt")), ("mixed", "vn")]:
         rows = lambda found, number: np.array([[*b[2], b[1], number(b)] for b in found], float).reshape(-1, 6)
-        res[name] = {"split": split, "frames": [{"i": i, "coco": rows(d(f), lambda b: 0 if b[0] == "person" else 2), "uvh": rows(d.vehicles([f])[0], lambda b: TYPES.index(b[3]))}
+        res[name] = {"split": split, "frames": [{"i": i, "shape": f.shape[:2], "coco": rows(d(f), lambda b: 0 if b[0] == "person" else 2), "uvh": rows(d.vehicles([f])[0], lambda b: TYPES.index(b[3]))}
                                                 for i, f in pictures(name)]}
         print(name, len(res[name]["frames"]), flush=True)
     pickle.dump(res, open(out, "wb"))
 
 
-def run(name, frames, model, keep=None, make=lambda: Tracker(CALIBRATION)):
+def run(name, frames, model, make=lambda: Tracker(CALIBRATION)):
+    """The tracker on saved detections, kept as the engine keeps them (Engine._place)."""
     t0, fps, gt, tr, out = frames[0]["i"], 30 if name == "vn" else 25, truth(name), make(), []
-    keep = keep or (lambda b: b[3] - b[1] >= PX[model] and b[2] - b[0] >= PX[model] * 3 // 8)
     for f in frames:
-        d = f[model]; d = d[(d[:, 4] >= .15) & (d[:, 5] != 0 if model == "coco" else True)]
-        ds = [{"kind": "vehicle", "conf": r[4], "box": [int(v) for v in r[:4]], "emb": None, "ground": None} for r in d]
-        ds = [x for x in ds if keep(x["box"])]
+        d = f[model]
+        if model == "coco":
+            raw = [("vehicle", r[4], [int(v) for v in r[:4]]) for r in d if r[4] >= .15 and r[5] != 0]
+        else:       # UA-DETRAC does not label two-wheelers and bicycles
+            raw = [("vehicle", r[4], [int(v) for v in r[:4]], TYPES[int(r[5])]) for r in d
+                   if r[4] >= .15 and (name == "vn" or TYPES[int(r[5])] not in ("Two-wheeler", "Bicycle"))]
+        ds = [{"kind": "vehicle", "conf": r[1], "box": r[2], "emb": None, "ground": None} for r in one_box_each(raw) if big_enough(r[2], vehicle_px(f["shape"][0]))]
         ids = tr.update((f["i"] - t0) / fps, ds); got = [(i, x["box"]) for i, x in zip(ids, ds) if i is not None]
-        out.append((*gt[f["i"]], [i for i, _ in got], [b for _, b in got]))
+        out.append(fair(gt[f["i"]], got))
     return counts(out)
 
 

@@ -127,3 +127,33 @@ def test_a_short_box_keeps_its_own_feet():
     assert g.tall is not None
     assert abs(g.locate((100, 440, 140, 500), 1080)[1] - 5) < 0.01        # 60 px tall where 150 was expected: kept
     assert g.locate((100, 900, 140, 1080), 1080)[1] > 11                 # cut off: feet worked out below the picture
+
+
+def numbers(tracker, frames, fps):
+    """Numbers each vehicle gets from the camera tracker. frames: [[box or None for each vehicle]]."""
+    ids = [[] for _ in frames[0]]
+    for f, boxes in enumerate(frames):
+        seen = [(n, b) for n, b in enumerate(boxes) if b is not None]
+        dets = [{"kind": "vehicle", "conf": 0.8, "emb": None, "ground": None, "box": b} for _, b in seen]
+        for (n, _), tid in zip(seen, tracker.update(f / fps, dets)):
+            ids[n].append(tid)
+    return ids
+
+
+def car(x, y, h=100):
+    return (x, y - h, x + 2.4 * h, y)
+
+
+def test_a_car_that_stops_beside_a_moving_one_keeps_its_number():
+    """Neighbouring lanes at 2 pictures a second; one lane stops. The two are close in metres, and judged on that alone
+    they swapped numbers. How much a box overlaps where each track was heading tells them apart."""
+    ids = numbers(Tracker(CAL), [[car(100 + 200 * min(t, 2), 400), car(50 + 200 * t, 430)] for t in np.arange(0, 6, 0.5)], 2)
+    assert all(len(set(v)) == 1 for v in ids) and ids[0][0] != ids[1][0], ids
+
+
+def test_a_car_that_stood_unseen_is_not_given_to_a_newcomer_beside_it():
+    """A parked car hidden for 2 s, and another car stopping 2.5 m from it: the new one is new. Before, a vehicle's possible
+    place grew with every second unseen, so the newcomer took the hidden car's number."""
+    frames = [[car(500, 400), None]] * 6 + [[None, None]] * 10 + [[None, car(660, 400)]] * 3
+    ids = numbers(Tracker(CAL), frames, 5)
+    assert ids[1][0] != ids[0][0], ids
