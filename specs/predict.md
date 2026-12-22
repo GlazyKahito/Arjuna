@@ -96,7 +96,7 @@ The held-out half had been used five times, so the code and weights above were r
   with 20 points or more and a 95th percentile speed under 3 m/s on foot, under 8 by bicycle. Car and bus cannot be told apart.
   On the labelled people's labelled journeys (`fresh_journeys.py geolife.zip check`, run after the test) the points guessed on
   foot were 69% on foot, 16% bicycle, 15% car or bus; guessed bicycle 77% bicycle, 12% on foot, 11% car or bus; guessed vehicle
-  91% car or bus. Only 55% of car and 41% of bus points came out as vehicle: the rest, slow traffic and stops, was called on
+  91% car or bus. Of the points kept, only 55% of car and 41% of bus came out as vehicle: the rest, slow traffic and stops, was called on
   foot or bicycle. So the "on foot" and "bicycle" rows hold some slow vehicles, and the vehicle row holds only fast stretches.
 - Earlier trips are those of other fresh people with the same guess. There are more of them than in the held-out half (about 40
   people a mode, not 10), so "with earlier trips" had more to go on; the first day is the fairer comparison.
@@ -113,12 +113,15 @@ The held-out half had been used five times, so the code and weights above were r
 | 3 per km² | Losses | First 3 | First 10 | On the watch list | Its usual length | Held out had |
 |---|---|---|---|---|---|---|
 | On foot, with earlier trips | 313, 39 people | 93% | 99% | **98%** | 4 | 91% (5) |
-| first day | | 93% | 99% | 98% | 6 | |
+| first day | | 93% | 99% | 98% | 6 | 91% (6) |
 | Bicycle, with earlier trips | 450, 35 people | 73% | 89% | **97%** | 22 | 66% (31) |
-| first day | | 70% | 90% | 99% | 30 | 70% |
+| first day | | 70% | 90% | 99% | 30 | 70% (33) |
 | Vehicle, with earlier trips | 450, 42 people | 93% | 97% | **97%** | 2 | car 96% (11), bus 93% (13) |
-| first day | | 82% | 92% | 95% | 12 | |
+| first day | | 82% | 92% | 95% | 12 | car 98% (16), bus 94% (14) |
 
+- **This set looks easier than the held-out half**: the first 3 already hold it more often (at 10 per km² 85%, 76%, 94% against
+  80%, 69%, 84% for car and 82% for bus; at 3 per km² bicycles 73% against 37%). Why was not measured. It shows no fall on unseen
+  people, not that anything got better.
 - **The watch list held the right camera in 93 to 99%**, as on the held-out half, and bicycles at 3 per km² did much better
   (97%, not 66%). Do not read that as fixed: the bicycles here are guessed from speed, so they are steady 2 to 6 m/s runs, cut
   wherever the speed changes, while the held-out ones are whole labelled rides. Why the held-out cyclists do worse is still not known.
