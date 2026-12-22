@@ -13,6 +13,7 @@ Read the spec for the part you are changing before you change it:
 | [specs/mesh.md](specs/mesh.md) | Following a case between cameras, operator decisions |
 | [specs/detection.md](specs/detection.md) | Alerts: road rules, hit-and-run, crime clips, number plates |
 | [specs/evaluation.md](specs/evaluation.md) | Test sets, commands, the scores to beat |
+| [specs/conditions.md](specs/conditions.md) | Tracking in night, rain, blur, low frame rate and heavy compression (made-up, measured only) |
 | [specs/footage.md](specs/footage.md) | Checking it on film without labels, and how far that check can be trusted |
 | [specs/privacy.md](specs/privacy.md) | What is stored and for how long, who sees it, permitted use |
 
