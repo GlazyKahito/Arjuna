@@ -46,6 +46,7 @@ npm run demo       # start the engine for the camera demo
 ## Chat
 
 The answers come from Claude, through the `claude` program on this computer. It must be installed and logged in, and it uses your Claude plan.
+If it is installed somewhere unusual, set `CLAUDE_PATH` to the program.
 
 - **What is sent to Anthropic:** the chat, the question box's questions that the word rules cannot answer, the incident records, counts of them and timelines. Because of that, chat refuses to work once
   `loadDataset` returns real records (`simulated: false`). Imported CSV files are never sent, so chat does not know about them, and the question box then answers simple questions only.
