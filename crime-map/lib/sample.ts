@@ -12,6 +12,16 @@ import type { Dataset, Report } from "./types.ts";
 
 const THROUGH = "2026-12-20";
 const DAYS = 90;
+/** Somaiya Vidyavihar University, from the landmarks in public/geo/vidyavihar.json. */
+const CAMPUS = [72.89992, 19.0744];
+/** Around two police stations, so their areas can be compared: three near Ghatkopar police station and two near Pant Nagar's. */
+const NEAR_STATIONS = [
+  [72.9001, 19.0905], // north of Ghatkopar police station
+  [72.904, 19.087], // east of it
+  [72.8968, 19.0843], // south-west of it
+  [72.9128, 19.0857], // west of Pant Nagar police station
+  [72.9125, 19.0895], // north-west of it, inside the map
+];
 
 /** [offence, incidents, share detected]. Sexual offences are left out, because a mapped point can identify a victim. */
 const OFFENCES: [string, number, number][] = [
@@ -90,6 +100,19 @@ export function sampleDataset(streets: StreetData, stations: Station[]): Dataset
   );
 
   incidents.sort((a, b) => `${b.date}${b.time}`.localeCompare(`${a.date}${a.time}`));
+  // The newest crimes are spread out so the first screen reads easily: the latest chain snatching
+  // on the road beside Somaiya campus, and the five newest after it around two Ghatkopar police stations.
+  const near = (p: number[], to: number[]) => Math.hypot((p[0] - to[0]) * Math.cos((to[1] * Math.PI) / 180), p[1] - to[1]);
+  // Every street, as Pant Nagar police station is just east of the area the rest are drawn from; the spots stay inside it.
+  const points = streets.stretches.flatMap(([, , , line]) => Array.from({ length: line.length / 2 }, (_, k) => [line[2 * k], line[2 * k + 1]]));
+  const move = (incident: (typeof incidents)[number], to: number[]) => {
+    const [lng, lat] = points.reduce((best, p) => (near(p, to) < near(best, to) ? p : best));
+    Object.assign(incident, { lng, lat, station: nearestStations({ lng, lat }, stations, 1)[0].station.name });
+  };
+  const snatching = incidents.find((i) => i.offence === "Chain snatching");
+  if (snatching) move(snatching, CAMPUS);
+  incidents.filter((i) => i !== snatching).slice(0, NEAR_STATIONS.length).forEach((incident, k) => move(incident, NEAR_STATIONS[k]));
+
   return {
     incidents: incidents.map((incident, i) => {
       const number = `SAMPLE-${String(incidents.length - i).padStart(4, "0")}`;

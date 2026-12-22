@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { LngLat } from "./geo.ts";
-import { BAYS, add, box, mesh, motorcycle, paint, person, seeded, surfaces, tree, vehicle, type Dress, type Pose } from "./still-models.ts";
-import type { Look, Still } from "./track.ts";
+import { BAYS, PACES, add, animate, box, mesh, motorcycle, paint, person, seeded, surfaces, tree, vehicle, type Dress, type Pose } from "./still-models.ts";
+import { CLIP, type Look, type Still } from "./track.ts";
 
 /*
  * Draws a made-up camera image for a step in a simulated incident. The streets
@@ -36,12 +36,14 @@ const PASSERS = ["#a5533f", "#4f7390", "#c9c4b4", "#6b5a86", "#4d7d6a", "#b58b3a
 /* --------------------------------------------------------- Who is in the shot */
 
 /** Positions here run x to the left of the direction of travel and z along it, in metres. */
-type Cast = { suspect: THREE.Object3D | null; label: string; focus: [x: number, z: number]; facade: boolean; reach: number; /** Seen from the front only, because a vehicle stands behind. */ front: boolean };
+type Cast = { suspect: THREE.Object3D | null; label: string; focus: [x: number, z: number]; facade: boolean; reach: number; /** Seen from the front only, because a vehicle stands behind. */ front: boolean; /** Moves everybody to where they are `seconds` into the clip. The still is its middle. */ act: (seconds: number) => void };
+/** Seconds from the middle of a clip. */
+type Act = (after: number, seconds: number) => void;
 
 const KERB = 4.3;
 const LANE = 1.9;
 
-function cast(stage: THREE.Group, { id, shot, leaves, pillion, look, changed }: StillRequest, night: boolean, random: () => number): Cast {
+function cast(stage: THREE.Group, { id, shot, leaves, pillion, look, changed, hour }: StillRequest, night: boolean, random: () => number): Cast {
   const own: Dress = { shirt: COLOURS[changed ? look.changed : look.shirt], trousers: COLOURS[look.trousers] };
   const ownVehicle = COLOURS[look.vehicle] ?? COLOURS.black;
   const passer = (): Dress => ({ shirt: PASSERS[Math.floor(random() * PASSERS.length)], trousers: random() < 0.5 ? "#33363d" : "#5b5446" });
@@ -49,6 +51,7 @@ function cast(stage: THREE.Group, { id, shot, leaves, pillion, look, changed }: 
   const same = seeded(`others ${id.split(":")[0]}`);
   const someone = (): Dress => ({ shirt: PASSERS[Math.floor(same() * PASSERS.length)], trousers: same() < 0.5 ? "#33363d" : "#5b5446" });
   const victim = someone(), second = someone(), third = someone();
+  const from = <T,>(list: T[]) => list[Math.floor(random() * list.length)];
   const officer: Dress = { shirt: "#a48a5a", trousers: "#8f7647", cap: "#39301f" };
   const put = <T extends THREE.Object3D>(o: T, x: number, z: number, turn = 0): T => { o.rotation.y = turn; return add(stage, o, x, 0, z); };
   const stand = (pose: Pose, dress: Dress, x: number, z: number, turn = 0) => put(person(pose, dress), x, z, turn);
@@ -60,13 +63,29 @@ function cast(stage: THREE.Group, { id, shot, leaves, pillion, look, changed }: 
     if (two) add(bike, person(reaching ? "reach" : "pillion", { shirt: "#6d7075", trousers: "#2c3038" }), 0, 0.03, -0.62);
     return put(bike, x, z);
   };
+  /** Moves from one value to another between two times. */
+  const ease = (t: number, from: number, to: number, a: number, b: number) => { const k = Math.max(0, Math.min(1, (t - from) / (to - from))); return a + (b - a) * k * k * (3 - 2 * k); };
+  const act = (own: Act | undefined, led: Set<THREE.Object3D>) => {
+    const homes = stage.children.map((o) => ({ o, x: o.position.x, z: o.position.z }));
+    return (seconds: number) => {
+      const after = seconds - CLIP / 2;
+      for (const { o, x, z } of homes) {
+        if (led.has(o)) continue;
+        animate(o, seconds + x * 3);
+        const pace = PACES[o.userData.rig?.pose as Pose];
+        if (pace) o.position.set(x + Math.sin(o.rotation.y) * pace * after, 0, z + Math.cos(o.rotation.y) * pace * after);
+      }
+      own?.(after, seconds);
+    };
+  };
   const some = (count: number, near: number, far: number) => {
     for (let i = 0; i < count; i++) {
       const z = (random() < 0.5 ? -1 : 1) * (near + random() * (far - near));
       stand(random() < 0.6 ? "walk" : "stand", passer(), KERB + (random() - 0.3) * 1.6, z, random() < 0.5 ? 0 : Math.PI);
     }
   };
-  const result = (suspect: THREE.Object3D | null, focus: Cast["focus"], extra: Partial<Cast> = {}): Cast => ({ suspect, label: "Suspect", focus, facade: false, reach: 1, front: false, ...extra });
+  const result = (suspect: THREE.Object3D | null, focus: Cast["focus"], { move, led = suspect ? [suspect] : [], ...extra }: Partial<Omit<Cast, "act">> & { move?: Act; led?: THREE.Object3D[] } = {}): Cast =>
+    ({ suspect, label: "Suspect", focus, facade: false, reach: 1, front: false, ...extra, act: act(move, new Set(move ? led : [])) });
 
   switch (shot) {
     case "wait":
@@ -74,18 +93,48 @@ function cast(stage: THREE.Group, { id, shot, leaves, pillion, look, changed }: 
       stand("stand", second, KERB + 1, 1.6, 2.4);
       stand("stand", third, KERB + 1.1, 0.2, 0.9);
       some(3, 4, 14);
-      return result(stand("stand", own, KERB - 0.2, -0.75, 0.25), [KERB, 0]);
+      {
+        const suspect = stand("stand", own, KERB - 0.2, -0.75, 0.25);
+        return result(suspect, [KERB, 0], { move: (after, t) => { const walking = after < 0; suspect.position.z = -0.75 + Math.min(0, after) * 1.1; animate(suspect, t, walking ? "walk" : "stand"); } });
+      }
     case "take":
-      stand("walk", { ...victim, bag: "#3d5a80" }, KERB, 0.55);
-      some(2, 5, 14);
-      return result(stand("reach", own, KERB - 0.1, -0.35), [KERB, 0]);
+      {
+        const robbed = stand("walk", victim, KERB, 0.55), suspect = stand("reach", own, KERB - 0.1, -0.35);
+        const bag = add(stage, box(0.3, 0.4, 0.17, paint("#3d5a80")), KERB, 1.27, 0.35);
+        some(2, 5, 14);
+        // Closes in from behind, lifts the bag, then turns and goes the other way.
+        return result(suspect, [KERB, 0], { led: [suspect, robbed, bag], move: (after, t) => {
+          robbed.position.z = 0.55 + after * 0.7;
+          animate(robbed, t * 0.6);
+          const gone = Math.max(0, after - 0.5);
+          suspect.position.z = after < 0.5 ? robbed.position.z - ease(after, -2.5, -0.3, 2.6, 0.9) : 0 - gone * 1.4;
+          suspect.rotation.y = ease(after, 0.5, 0.9, 0, Math.PI);
+          animate(suspect, t, after > -0.4 && after < 0.5 ? "reach" : "walk");
+          if (after < 0.1) bag.position.set(KERB, 1.27, robbed.position.z - 0.2);
+          else bag.position.set(suspect.position.x + 0.27, after < 0.5 ? 1.1 : 0.75, suspect.position.z + (after < 0.5 ? 0.45 : 0));
+        } });
+      }
     case "demand":
-      stand("reach", victim, KERB, 0.95, Math.PI);
-      return result(stand("reach", own, KERB - 0.12, -0.35), [KERB, 0.2]);
+      {
+        const robbed = stand("reach", victim, KERB, 0.95, Math.PI), suspect = stand("reach", own, KERB - 0.12, -0.35);
+        const phone = add(stage, box(0.08, 0.16, 0.02, paint("#15171a", 0.3)), KERB, 1.2, 0.6);
+        return result(suspect, [KERB, 0.2], { led: [suspect, robbed, phone], move: (after, t) => {
+          animate(robbed, t, after < -0.8 ? "raised" : after < 0.8 ? "reach" : "stand");
+          animate(suspect, t, after < 1.2 ? "reach" : "run");
+          const away = Math.max(0, after - 1.2);
+          suspect.rotation.y = ease(after, 1.1, 1.4, 0, Math.PI);
+          suspect.position.z = -0.35 - away * 2.8;
+          phone.visible = after > -0.8;
+          phone.position.set(KERB - 0.05, after > 1.2 ? 0.95 : 1.2, after > 1.2 ? suspect.position.z : ease(after, -0.3, 0.7, 0.55, 0.12));
+        } });
+      }
     case "approach":
       stand("stand", victim, KERB, 0.75, Math.PI);
       some(1, 8, 15);
-      return result(stand("argue", own, KERB - 0.05, -0.45), [KERB, 0]);
+      {
+        const suspect = stand("argue", own, KERB - 0.05, -0.45);
+        return result(suspect, [KERB, 0], { move: (after, t) => { suspect.position.z = -0.45 + Math.min(0, after + 0.6) * 1.25; animate(suspect, t, after < -0.6 ? "walk" : "argue"); } });
+      }
     case "alarm":
       stand("phone", victim, KERB, 0, 0.6);
       stand("raised", second, KERB - 0.9, 1.1, 0.9);
@@ -94,24 +143,63 @@ function cast(stage: THREE.Group, { id, shot, leaves, pillion, look, changed }: 
       return result(null, [KERB, 0.5]);
     case "parked":
       ["#8c2a2a", "#20242b", "#2f4f86", "#20242b"].forEach((c, i) => { put(motorcycle(c, false), KERB - 0.7, i * 0.95 - 1.5, 1.25).rotation.z = 0.07; });
-      return result(stand("reach", own, KERB - 1.95, 0.3, 1.1), [KERB - 1, 0]);
+      {
+        // Tries one after another.
+        const suspect = stand("reach", own, KERB - 1.95, 0.3, 1.1);
+        return result(suspect, [KERB - 1, 0], { move: (after, t) => {
+          const at = after < -1 ? ease(after, -1.7, -1, -0.65, 0.3) : ease(after, 0.8, 1.5, 0.3, 1.25);
+          const walking = (after > -1.7 && after < -1) || (after > 0.8 && after < 1.5);
+          suspect.position.z = at;
+          suspect.rotation.y = walking ? 0 : 1.1;
+          animate(suspect, t * (walking ? 1 : 3), walking ? "walk" : "reach");
+        } });
+      }
     case "start":
       ["#8c2a2a", "#2f4f86"].forEach((c, i) => put(motorcycle(c, false), KERB - 0.5, i - 2.6, 1.25));
-      return result(ride(LANE + 0.3, 0.8, false), [LANE + 0.6, 0.2]);
+      {
+        const bike = ride(LANE + 0.3, 0.8, false);
+        return result(bike, [LANE + 0.6, 0.2], { move: (after) => { bike.position.z = after < 0 ? 0.8 + after * 0.35 : 0.8 + after * 0.35 + after * after * 0.9; } });
+      }
     case "watch":
-      return result(stand("stand", own, KERB - 1.2, -0.6, 1.3), [KERB, 0.2], { facade: true });
+      {
+        const suspect = stand("stand", own, KERB - 1.2, -0.6, 1.3);
+        return result(suspect, [KERB, 0.2], { facade: true, move: (after, t) => {
+          const walking = after < -0.8;
+          suspect.position.z = -0.6 + Math.min(0, after + 0.8) * 1.2;
+          suspect.rotation.y = walking ? 0 : 1.3 + Math.sin(t * 1.3) * 0.35;
+          animate(suspect, t, walking ? "walk" : "stand");
+        } });
+      }
     case "window":
-      return result(stand("reach", own, KERB + 1.25, 0.1, Math.PI / 2), [KERB + 0.8, 0], { facade: true });
+      {
+        const suspect = stand("reach", own, KERB + 1.25, 0.1, Math.PI / 2);
+        return result(suspect, [KERB + 0.8, 0], { facade: true, move: (after, t) => {
+          const inside = after > 1;
+          suspect.position.x = after < -1 ? KERB + 1.25 + (after + 1) * 1.1 : KERB + 1.25 + ease(after, 1, 2.2, 0, 1.3);
+          suspect.position.y = ease(after, 1, 1.7, 0, 0.75);
+          animate(suspect, t * (inside ? 1 : 4), after < -1 ? "walk" : inside ? "crouch" : "reach");
+        } });
+      }
     case "rucksack":
       return result(stand("walk", { ...own, bag: "#2c2f33" }, KERB, 0, -0.35), [KERB, 0.2], { facade: true });
     case "riders":
       stand("walk", victim, KERB - 0.6, 4.1);
       some(1, 9, 15);
-      return result(ride(LANE, -0.4, true), [LANE + 0.9, 1.5]);
+      {
+        const bike = ride(LANE, -0.4, true);
+        return result(bike, [LANE + 0.9, 1.5], { move: (after) => { bike.position.z = -0.4 + after * 1.7; } });
+      }
     case "snatch":
-      stand("raised", victim, KERB - 0.75, 0.35, -0.5);
-      some(2, 6, 14);
-      return result(ride(LANE + 0.45, 0.4, true, true), [LANE + 0.9, 0.4]);
+      {
+        const robbed = stand("raised", victim, KERB - 0.75, 0.35, -0.5), bike = ride(LANE + 0.45, 0.4, true, true);
+        some(2, 6, 14);
+        return result(bike, [LANE + 0.9, 0.4], { led: [bike, robbed], move: (after, t) => {
+          bike.position.z = 0.4 + after * (after < 0 ? 2.6 : 4.4);
+          robbed.position.z = 0.35 + (after < 0 ? after * 0.9 : Math.min(after, 1.2) * 1.4);
+          robbed.rotation.y = after < 0 ? 0 : -0.5;
+          animate(robbed, t, after < 0 ? "walk" : after < 1.2 ? "run" : "raised");
+        } });
+      }
     case "group":
     case "shop": {
       ownCar(LANE, -3.2);
@@ -121,17 +209,35 @@ function cast(stage: THREE.Group, { id, shot, leaves, pillion, look, changed }: 
     }
     case "meet":
     case "envelope":
-      stand(shot === "meet" ? "stand" : "reach", victim, KERB, 0.75, Math.PI);
-      if (shot === "envelope") add(stage, box(0.22, 0.14, 0.02, paint("#e6dcc0")), KERB + 0.12, 1.22, 0.22);
-      ownCar(LANE - 0.4, -3.6);
-      return result(stand(shot === "meet" ? "stand" : "reach", own, KERB - 0.05, -0.5), [KERB - 0.2, -0.3], { front: true });
+      {
+        const payer = stand(shot === "meet" ? "stand" : "reach", victim, KERB, 0.75, Math.PI);
+        const envelope = shot === "envelope" ? add(stage, box(0.22, 0.14, 0.02, paint("#e6dcc0")), KERB + 0.12, 1.22, 0.22) : null;
+        ownCar(LANE - 0.4, -3.6);
+        const suspect = stand(shot === "meet" ? "stand" : "reach", own, KERB - 0.05, -0.5);
+        return result(suspect, [KERB - 0.2, -0.3], { front: true, led: envelope ? [suspect, payer, envelope] : [suspect], move: (after, t) => {
+          if (!envelope) { suspect.position.z = -0.5 + Math.min(0, after) * 1.2; animate(suspect, t, after < 0 ? "walk" : "argue"); return; }
+          const leaving = Math.max(0, after - 1);
+          animate(payer, t, after < 0.8 ? "reach" : "stand");
+          animate(suspect, t, leaving ? "walk" : "reach");
+          suspect.rotation.y = ease(after, 0.9, 1.3, 0, Math.PI);
+          suspect.position.z = -0.5 - leaving * 1.3;
+          envelope.position.set(KERB + (leaving ? 0.2 : 0.12), leaving ? 0.85 : 1.22, leaving ? suspect.position.z : ease(after, -0.8, 0.6, 0.45, 0.02));
+        } });
+      }
     case "crowd":
     case "stones":
       for (let i = 0; i < 12; i++) {
         const far = i % 2 === 1;
         stand(random() < 0.6 ? "argue" : "raised", passer(), random() * 5.4 - 0.6, (far ? 2 : -2.4) + random() * 2.4, far ? Math.PI : 0);
       }
-      return result(stand(shot === "stones" ? "raised" : "argue", own, LANE + 0.6, -0.3), [LANE + 0.6, 0], { reach: 1.35 });
+      {
+        const suspect = stand(shot === "stones" ? "raised" : "argue", own, LANE + 0.6, -0.3);
+        const stones = shot === "stones" ? [0, 1, 2].map(() => add(stage, mesh(new THREE.IcosahedronGeometry(0.07), paint("#77726a")), LANE + 0.6, 1.9, 0)) : [];
+        return result(suspect, [LANE + 0.6, 0], { reach: 1.35, led: [suspect, ...stones], move: (_, t) => {
+          animate(suspect, t);
+          stones.forEach((stone, i) => { const f = (t + i * 0.55) % 1.65; stone.visible = f < 1.2; stone.position.set(LANE + 0.6 - f * i * 0.6, 1.9 + 2.6 * f - 3.6 * f * f, f * 6); });
+        } });
+      }
     case "argument":
       stand("argue", victim, KERB, 0.85, Math.PI);
       return result(stand("argue", own, KERB - 0.05, -0.4), [KERB, 0.1]);
@@ -172,8 +278,32 @@ function cast(stage: THREE.Group, { id, shot, leaves, pillion, look, changed }: 
       some(3, 5, 15);
       if (random() < 0.7) put(vehicle("rickshaw", "", night), -LANE, 6 + random() * 5, Math.PI);
       if (leaves === "on foot") return result(stand("walk", own, KERB - 0.4, 0), [KERB - 0.6, 0]);
-      if (leaves === "by car") return result(ownCar(LANE, 0), [LANE, 0], { label: "Suspect's car", reach: 1.25 });
-      return result(ride(LANE, 0, pillion), [LANE, 0]);
+      const car = leaves === "by car";
+      const wheels = car ? ownCar(LANE, 0) : ride(LANE, 0, pillion);
+      return result(wheels, [LANE, 0], { ...(car && { label: "Suspect's car", reach: 1.25 }), move: (after) => { wheels.position.z = after * 4.2; } });
+    }
+    case "street": {
+      // An ordinary street, worked out from the time alone, so going back shows what was there before.
+      const quiet = hour !== null && hour < 5 ? 0.35 : night ? 0.8 : 1.2;
+      type Goer = { o: THREE.Object3D; speed: number; from: number; way: number; gap: number };
+      const goers: Goer[] = [];
+      const goer = (o: THREE.Object3D, speed: number, way: number, gap: number) => goers.push({ o, speed, way, gap, from: random() * gap });
+      for (let i = 0; i < Math.round(9 * quiet); i++) {
+        const way = random() < 0.5 ? 1 : -1;
+        goer(stand("walk", passer(), (random() < 0.7 ? 1 : -1) * (KERB + (random() - 0.3) * 1.3), 0, way > 0 ? 0 : Math.PI), 1 + random() * 0.5, way, 60 + random() * 50);
+      }
+      for (let i = 0; i < Math.round(5 * quiet); i++) {
+        const way = random() < 0.5 ? 1 : -1, kind = random();
+        const o = kind < 0.4 ? add(stage, motorcycle(from(PASSERS), night)) : add(stage, vehicle(kind < 0.7 ? "rickshaw" : "car", from(["#b9bcbf", "#7d2226", "#2d4260", "#d8d8d3"]), night));
+        if (kind < 0.4) add(o, person("ride", { ...passer(), helmet: "#26282c" }), 0, -0.02, -0.2);
+        o.position.x = way * LANE;
+        o.rotation.y = way > 0 ? 0 : Math.PI;
+        goer(o, 5 + random() * 3, way, 170 + random() * 160);
+      }
+      const walkers = goers.map((g) => g.o);
+      return result(null, [0, 0], { reach: 2.1, led: walkers, move: (_, t) => {
+        for (const { o, speed, from, way, gap } of goers) { const run = (from + t * speed) % gap; o.position.z = way * (run - 34); o.visible = run < 68; animate(o, t * speed); }
+      } });
     }
   }
 }
@@ -349,7 +479,9 @@ function light(scene: THREE.Scene, hour: number, night: boolean, base: Flat, foc
 
 let renderer: THREE.WebGLRenderer | null = null;
 
-function compose(r: StillRequest, { buildings, roads }: Places): HTMLCanvasElement {
+type Built = { night: boolean; random: () => number; players: Cast; /** Draws the moment `seconds` into the clip. */ shoot: (seconds: number) => HTMLCanvasElement; outline: () => Edges | null; strike: () => void };
+
+function build(r: StillRequest, { buildings, roads }: Places): Built {
   const random = seeded(r.id);
   const hour = r.hour ?? 13;
   const night = hour < 6.2 || hour >= 18.6;
@@ -363,6 +495,12 @@ function compose(r: StillRequest, { buildings, roads }: Places): HTMLCanvasEleme
     const ring = pairs(flat, (a, b) => metres(ORIGIN.lng + a / 1e6, ORIGIN.lat + b / 1e6));
     return near(ring) ? [{ ring, height, tone: seeded(`${flat[0]}${flat[1]}`)() }] : [];
   });
+
+  // Streets are only on file around Vidyavihar. Elsewhere a camera gets a plain one in front of it.
+  if (!lines.some((line) => line.some((p, i) => i > 0 && gap({ x: 0, z: 0 }, line[i - 1], p) < 30))) {
+    const way = (r.heading * Math.PI) / 180, side = { x: Math.cos(way) * 5, z: Math.sin(way) * 5 };
+    lines.push([-120, 120].map((m) => ({ x: side.x + Math.sin(way) * m, z: side.z - Math.cos(way) * m })));
+  }
 
   const { heading, x, z } = roadAt(lines, r.heading);
   const base = { x, z };
@@ -384,7 +522,9 @@ function compose(r: StillRequest, { buildings, roads }: Places): HTMLCanvasEleme
   const around = [[-5.6, 6.2], [-5.6, -6.2], [-3, 8], [-3, -8], [-7.5, 3], [-7.5, -3]].filter(([, along]) => along > 0 || !players.front)
     .map(([a, b]) => world(players.focus[0] + a * players.reach, players.focus[1] + b * players.reach));
   if (random() < 0.5) around.reverse();
-  const eye = fixed ?? around.reduce((a, b) => (inTheWay(b) < inTheWay(a) ? b : a));
+  // From far off a person would be a speck, so a distant camera is drawn as if zoomed in.
+  const off = fixed ? Math.hypot(fixed.x - focus.x, fixed.z - focus.z) : 0, zoom = Math.min(1, 20 / (off || 1));
+  const eye = fixed ? { x: focus.x + (fixed.x - focus.x) * zoom, z: focus.z + (fixed.z - focus.z) * zoom } : around.reduce((a, b) => (inTheWay(b) < inTheWay(a) ? b : a));
 
   stage.position.set(base.x, 0, base.z);
   stage.rotation.y = Math.PI - heading;
@@ -421,11 +561,13 @@ function compose(r: StillRequest, { buildings, roads }: Places): HTMLCanvasEleme
   // Trees, lamps and parked vehicles, clear of the shot.
   const onRoad = (p: Flat) => lines.some((l) => l.some((q, i) => i > 0 && gap(p, l[i - 1], q) < 3.7));
   const clear = (p: Flat, room: number) => gap(p, eye, focus) > room && Math.hypot(p.x - eye.x, p.z - eye.z) > 5 && !rings.some(({ ring }) => contains(ring, p));
+  /** Branches reach far out, and near the camera they would cover everything. */
+  const treeRoom = (p: Flat) => clear(p, 4.5) && Math.hypot(p.x - eye.x, p.z - eye.z) > 9;
   const place = (o: THREE.Object3D, p: Flat) => { o.position.set(p.x, 0, p.z); o.rotation.y = Math.PI - heading; scene.add(o); };
   for (const along of [-46, -30, -16, 13, 27, 43]) {
     for (const side of [1, -1]) {
       const p = world(side * 5.1, along + random() * 5);
-      if (random() < 0.62 && clear(p, 3) && !onRoad(p)) place(tree(random), p);
+      if (random() < 0.62 && treeRoom(p) && !onRoad(p)) place(tree(random), p);
     }
   }
   // Where the map has no building, a compound wall with planting behind it, as along most of these roads.
@@ -439,7 +581,8 @@ function compose(r: StillRequest, { buildings, roads }: Places): HTMLCanvasEleme
       add(wall, box(0.22, 1.9, 4, paint(random() < 0.5 ? "#b9ae9b" : "#a9a497", 0.95)), 0, 0.95, 0);
       add(wall, box(0.34, 0.1, 4, paint("#8c867a", 0.95)), 0, 1.94, 0);
       place(wall, p);
-      if (random() < 0.55) place(tree(random), world(side * (10 + random() * 4), along));
+      const behind = world(side * (10 + random() * 4), along);
+      if (random() < 0.55 && treeRoom(behind)) place(tree(random), behind);
     }
   }
   const lamps: Flat[] = [world(players.focus[0] - 3.4, players.focus[1] + 1.5)];
@@ -474,22 +617,80 @@ function compose(r: StillRequest, { buildings, roads }: Places): HTMLCanvasEleme
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.setSize(WIDTH, HEIGHT, false);
   }
-  renderer.toneMappingExposure = night ? 1.25 : 0.98;
-  renderer.render(scene, camera);
-
-  const canvas = finish(renderer.domElement, r, night, random, players.suspect && frame(players.suspect, camera), players.label);
-  // Free what was made for this picture. The shared textures stay for the next one.
-  scene.traverse((o) => {
+  const stageTo = renderer;
+  // Follows the suspect's vehicle, and leans a little towards somebody on foot, as an operator would.
+  const wheels = players.suspect && !players.suspect.userData.rig;
+  const home = players.suspect?.position.clone();
+  const shoot = (seconds: number) => {
+    players.act(seconds);
+    let [toLeft, along] = players.focus;
+    if (players.suspect && home) {
+      const share = wheels ? 0.85 : 0.35;
+      toLeft += (players.suspect.position.x - home.x) * share;
+      along += (players.suspect.position.z - home.z) * share;
+    }
+    const look = world(toLeft, along);
+    camera.lookAt(look.x, 0.95, look.z);
+    stageTo.toneMappingExposure = night ? 1.25 : 0.98;
+    stageTo.render(scene, camera);
+    return stageTo.domElement;
+  };
+  // Free what was made for this place. The shared textures stay for the next one.
+  const strike = () => scene.traverse((o) => {
     if (o instanceof THREE.Mesh) { o.geometry.dispose(); (o.material as THREE.Material).dispose(); }
     if (o instanceof THREE.DirectionalLight || o instanceof THREE.SpotLight) o.dispose();
   });
+  return { night, random, players, shoot, strike, outline: () => players.suspect && frame(players.suspect, camera) };
+}
+
+function compose(r: StillRequest, places: Places): HTMLCanvasElement {
+  const set = build(r, places);
+  const picture = set.shoot(CLIP / 2);
+  const canvas = finish(picture, r, set.night, set.random, set.outline(), set.players.label);
+  set.strike();
   return canvas;
+}
+
+export type Film = {
+  /** Draws one frame on a canvas of FILM_SIZE. `clock` replaces the time in the stamp. */
+  draw: (on: CanvasRenderingContext2D, seconds: number, clock?: string) => void;
+  close: () => void;
+};
+export const FILM_SIZE = [WIDTH, HEIGHT] as const;
+
+let grain: HTMLCanvasElement | null = null;
+/** One tile of noise, moved about from frame to frame. */
+function noise(): HTMLCanvasElement {
+  if (grain) return grain;
+  grain = document.createElement("canvas");
+  grain.width = grain.height = 256;
+  const c = grain.getContext("2d")!, pixels = c.createImageData(256, 256), random = seeded("grain");
+  for (let i = 0; i < pixels.data.length; i += 4) { const g = random() < 0.5 ? 0 : 255; pixels.data.set([g, g, g, random() * 22], i); }
+  c.putImageData(pixels, 0, 0);
+  return grain;
+}
+
+/** The moving version of a picture. Close it when it is no longer on screen. */
+export async function filmFor(request: StillRequest): Promise<Film> {
+  const set = build(request, await loadPlaces());
+  return {
+    draw(on, seconds, clock = request.clock) {
+      const picture = set.shoot(seconds);
+      on.filter = set.night ? "saturate(0.6) contrast(1.08)" : "saturate(0.8) contrast(1.05)";
+      on.drawImage(picture, 0, 0);
+      on.filter = "none";
+      const [dx, dy] = [Math.random() * 256, Math.random() * 256];
+      for (let x = -dx; x < WIDTH; x += 256) for (let y = -dy; y < HEIGHT; y += 256) on.drawImage(noise(), x, y);
+      stamp(on, { ...request, clock }, set.outline(), set.players.label, "SIMULATED VIDEO");
+    },
+    close: set.strike,
+  };
 }
 
 type Edges = [left: number, top: number, right: number, bottom: number];
 
 /** Where an object is in the picture. */
-function frame(object: THREE.Object3D, camera: THREE.PerspectiveCamera): Edges {
+function frame(object: THREE.Object3D, camera: THREE.PerspectiveCamera): Edges | null {
   object.updateWorldMatrix(true, true);
   const b = new THREE.Box3().setFromObject(object, true);
   const e: Edges = [Infinity, Infinity, -Infinity, -Infinity];
@@ -498,6 +699,7 @@ function frame(object: THREE.Object3D, camera: THREE.PerspectiveCamera): Edges {
     const px = ((p.x + 1) / 2) * WIDTH, py = ((1 - p.y) / 2) * HEIGHT;
     e[0] = Math.min(e[0], px); e[1] = Math.min(e[1], py); e[2] = Math.max(e[2], px); e[3] = Math.max(e[3], py);
   }
+  if (e[2] < 30 || e[0] > WIDTH - 30 || new THREE.Vector3(0, 1, 0).applyMatrix4(object.matrixWorld).project(camera).z > 1) return null;
   return [Math.max(8, e[0] - 4), Math.max(66, e[1] - 4), Math.min(WIDTH - 8, e[2] + 4), Math.min(HEIGHT - 44, e[3] + 4)];
 }
 
@@ -524,7 +726,13 @@ function finish(source: HTMLCanvasElement, r: StillRequest, night: boolean, rand
   shade.addColorStop(1, "rgba(0,0,0,.42)");
   c.fillStyle = shade;
   c.fillRect(0, 0, WIDTH, HEIGHT);
+  stamp(c, r, suspect, label, "SIMULATED IMAGE");
+  return canvas;
+}
 
+/** The frame around the suspect, and what is written on the picture. */
+function stamp(c: CanvasRenderingContext2D, r: StillRequest, suspect: Edges | null, label: string, made: string) {
+  c.save();
   if (suspect) {
     const [x0, y0, x1, y1] = suspect, leg = Math.min(20, (x1 - x0) / 3);
     c.strokeStyle = "#ff3b3f";
@@ -547,8 +755,8 @@ function finish(source: HTMLCanvasElement, r: StillRequest, night: boolean, rand
   c.fillText(r.street.length > 62 ? `${r.street.slice(0, 60)}…` : r.street, 16, HEIGHT - 16);
   c.textAlign = "right";
   c.fillText(`${r.date}  ${r.clock}`, WIDTH - 16, 30);
-  c.fillText("SIMULATED IMAGE", WIDTH - 16, HEIGHT - 16);
-  return canvas;
+  c.fillText(made, WIDTH - 16, HEIGHT - 16);
+  c.restore();
 }
 
 const made = new Map<string, Promise<string>>();

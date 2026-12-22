@@ -6,6 +6,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { blackAndWhite } from "@/lib/basemap";
 import { ALERT, MAP_STYLE } from "@/lib/config";
 import type { Case, EngineCamera } from "@/lib/engine";
+import { pinchToZoom } from "@/lib/pinch";
 
 maplibregl.setWorkerUrl(new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString());
 
@@ -29,6 +30,7 @@ export default function DemoMap({ cameras, names, cases, t }: Props) {
       queueMicrotask(() => setFailed(true));
       return;
     }
+    pinchToZoom(m);
     for (const c of at) {
       // Cameras can stand a few metres apart, so labels point away from the nearest neighbour.
       const near = at.filter((o) => o !== c).sort((a, b) => Math.hypot(a.at[0] - c.at[0], a.at[1] - c.at[1]) - Math.hypot(b.at[0] - c.at[0], b.at[1] - c.at[1]))[0];

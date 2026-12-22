@@ -20,19 +20,39 @@ npm run demo       # start the engine for the camera demo
 
 - **Side panel:** on the left of every page, with links to the Crime map, Camera demo and Next camera. On the Crime map it also lists
   the latest suspects at large and your past questions, which are not saved. On a narrow screen, the button at the top opens it.
-- **Question box:** at the bottom of the Crime map. Ask something like "Where did robberies happen at night in the last 30 days?".
-  It sets the filters, and the answer above the map is counted from the records. It also finds streets, neighbourhoods, landmarks,
-  police stations and case numbers. **It is not an AI model.** It works by fixed word rules in the browser (`lib/ask.ts`,
-  `lib/answer.ts`), so check the filters it set. The reply lists the words it could not use. If it understood nothing, it says so.
-- **Filters:** a date menu, and one Filter menu for the rest. The map and the figures below it follow them.
+- **Chat:** "New chat" in the side panel. Ask in your own words and ask follow-ups. Past chats are listed in the side panel of every page,
+  where they can be opened, renamed, deleted and, once there are eight, searched. See [Chat](#chat).
+- **Question box:** at the bottom of the Crime map. Ask anything. There are two ways it answers:
+  - Simple questions, such as "Where did robberies happen at night in the last 30 days?", set the filters, and the answer above the map is
+    counted from the records. That is done by fixed word rules in the browser (`lib/ask.ts`, `lib/answer.ts`). The same goes for streets,
+    neighbourhoods, landmarks, police stations, case numbers and camera ids.
+  - Everything else goes to Claude, and the answer appears above the box. It is saved with your chats. See [Chat](#chat).
+- **Filters:** period, crime type, time, day, status, neighbourhood and police station each have a menu above the map. "All filters" holds
+  those together with offence, street and map area. The map and the figures below it follow them.
+- **Zoom:** pinch on the map, or use + and -. Two-finger scrolling moves the page until you click the map, and then zooms it.
 - **Map tools:** icons on the map drop a pin, open the layers menu and make the map larger. The key to the marks is in the layers menu.
-- **Simulated data:** this label under the question box opens a note on what is made up and what is real.
-- **Incidents:** a red X marks each crime. Red dots are the latest suspects still at large, four at most, with a dotted line from the X.
-- **Replay:** open an incident to see what happened step by step. Press Replay, drag the slider, or click a step.
-- **Images:** a step shows its image when the record has a real one. The drawn ones are off, see [Images](#images).
+- **Incidents:** a red X marks each crime. Red dots are the latest suspects still at large, four at most, with a line from the X. Point at a crime to see what it is.
+- **Replay:** open an incident and it plays from the start: the footage of each step at the side, and the suspect's way on the map. Drag the
+  slider or click a step to see one again.
+- **Footage:** each step of a simulated incident has a short simulated film, see [Footage](#footage). A record with a real image shows that.
 - **Map views:** each incident, where they gather, the count on each 200 m of street, or the same incidents as a table.
-- **Cameras:** click one for its details and the suspects seen on it.
+- **Cameras:** click one, or type its id in the question box, to see its view now or up to 15 minutes back, and the suspects seen on it.
+  The view is simulated: no real camera is connected.
 - **Pin:** counts incidents around a point and lists the nearest police stations.
+
+## Chat
+
+The answers come from Claude, through the `claude` program on this computer. It must be installed and logged in, and it uses your Claude plan.
+
+- **What is sent to Anthropic:** the chat, the question box's questions that the word rules cannot answer, the incident records, counts of them and timelines. Because of that, chat refuses to work once
+  `loadDataset` returns real records (`simulated: false`). Imported CSV files are never sent, so chat does not know about them, and the question box then answers simple questions only.
+- **It can be wrong.** Totals are counted by code and handed to it, but it counts unusual combinations itself.
+- **What happened, and how:** ask about a case or a camera. The code writes the timeline from the same movements the map draws
+  (`lib/timeline.ts`), and Claude retells it. Case numbers and camera ids in an answer open on the map.
+- **General questions** are answered from what the model knows, not from the records.
+- **It can only write.** It has no tools, and cannot see the footage, change the map or contact anybody.
+- **Past chats** are kept in this browser only, not encrypted. Clearing the browser's data deletes them.
+- **Model:** `sonnet`. Set `CHAT_MODEL` to change it.
 
 ## Camera demo
 
@@ -78,7 +98,7 @@ and `longitude`. It can also have `time`, `description`, `address`, `place`, `po
 street from its coordinates, so precise coordinates give precise streets.
 
 **Connect a live system.** Rewrite `loadDataset` in `lib/source.ts` to return your records with
-`simulated: false`. That removes the sample notice and allows reports on those incidents to be emailed.
+`simulated: false`. That allows reports on those incidents to be emailed.
 
 **Real movements.** Give an incident a `track` (see `lib/track.ts`) with its positions, events and minutes.
 Without one, the app says there is no movement record. The live position is a demonstration that moves along a
@@ -102,13 +122,16 @@ neighbourhood, colours and base map address. `lib/basemap.ts` turns the base map
   draws them white, and shows most of them only when you zoom in. The Next camera map does not tell the two kinds apart.
   Their directions and online status are invented too. Replace them with the police list, using the same fields.
 
-## Images
+## Footage
 
-**Off by default.** Set `DRAWN_IMAGES` in `lib/config.ts` to `true` to give the simulated incidents drawn images again.
+**None of it is real.** It is drawn, and each film is stamped "SIMULATED VIDEO". `lib/still.ts` draws it in the browser from the roads and
+building outlines on the map at that spot, the time of day, and the step. The people are plain figures. Shop fronts, walls, trees, vehicles
+and passers-by are invented, and so are most building heights. Outside Vidyavihar no roads are on file, so a camera there shows a plain street.
 
-The images are drawings, not footage, and each is stamped "SIMULATED IMAGE". `lib/still.ts` draws them in the
-browser from the roads and building outlines on the map at that spot, the time of day, and the step. The people
-are plain figures. Shop fronts, walls, trees and vehicles are invented, and so are most building heights.
+What a camera shows depends only on the time, so going back shows the same thing again. Nothing is recorded.
+
+Set `DRAWN_IMAGES` in `lib/config.ts` to `false` to turn off the films of incidents. Real video needs a stream address for each camera and a
+player in place of `Film` in `components/CameraView.tsx`. With real records (`simulated: false`) no simulated camera view is shown.
 `public/geo/buildings.json` holds the outlines.
 
 ## Sending a report

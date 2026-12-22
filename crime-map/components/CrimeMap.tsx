@@ -7,8 +7,10 @@ import { blackAndWhite } from "@/lib/basemap";
 import { DENSITY_STOPS, densityIntensity } from "@/lib/density";
 import { viewOf, type Camera } from "@/lib/cameras";
 import { ALERT, GROUPS, HEAT_RAMP, MAP_BOUNDS, MAP_STYLE, STREET_RAMP } from "@/lib/config";
+import { shortDate, toDay } from "@/lib/dates";
 import type { LngLat, Station, StreetData } from "@/lib/geo";
 import type { Incident } from "@/lib/types";
+import { pinchToZoom } from "@/lib/pinch";
 import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 
 maplibregl.setWorkerUrl(new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString());
@@ -156,6 +158,17 @@ function shield(): ImageData {
 }
 
 /** A red cross with a white edge: a crime scene. */
+function arrow(): ImageData {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 28;
+  const c = canvas.getContext("2d")!;
+  Object.assign(c, { lineCap: "round", lineJoin: "round", lineWidth: 5, strokeStyle: "#fff" });
+  c.beginPath();
+  c.moveTo(10, 6); c.lineTo(18, 14); c.lineTo(10, 22);
+  c.stroke();
+  return c.getImageData(0, 0, 28, 28);
+}
+
 function cross(): ImageData {
   const size = 48;
   const canvas = document.createElement("canvas");
@@ -200,29 +213,8 @@ function cameraBadge(fill: string, ink: string, off = false): ImageData {
   return c.getImageData(0, 0, size, size);
 }
 
-/** A cluster: a red ring with the total in the middle. The split by crime group is in its label. */
-function clusterElement(counts: number[], action: string, onOpen: () => void): HTMLButtonElement {
-  const total = counts.reduce((a, b) => a + b, 0);
-  const size = Math.round(Math.min(56, 26 + Math.sqrt(total) * 1.3));
-  const c = size / 2;
-
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "cluster";
-  button.setAttribute(
-    "aria-label",
-    `${total} incidents: ${GROUPS.map((g, i) => `${counts[i]} ${g.label.toLowerCase()}`).join(", ")}. ${action}.`,
-  );
-  button.title = GROUPS.map((g, i) => `${g.label}: ${counts[i].toLocaleString("en")}`).join("\n");
-  const label = total >= 10_000 ? `${Math.round(total / 1000)}K` : total.toLocaleString("en");
-  // Only numbers and our own colour go into this markup, never source text.
-  button.innerHTML = `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" aria-hidden="true"><circle cx="${c}" cy="${c}" r="${c}" fill="#fff"/><circle cx="${c}" cy="${c}" r="${c - 3}" fill="none" stroke="${ALERT}" stroke-width="2.5"/><text x="${c}" y="${c}" dy="0.35em" text-anchor="middle">${label}</text></svg>`;
-  button.addEventListener("click", (e) => { e.stopPropagation(); onOpen(); });
-  return button;
-}
-
 export default function CrimeMap(props: Props) {
-  const { incidents, streets, stretchCounts, stations, cameras, seenBy, tracking, tilted, mode, selected, pin, placing, wide, focus } = props;
+  const { incidents, streets, stretchCounts, stations, cameras, seenBy, tracking, tilted, mode, selected, pin, placing, focus } = props;
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<maplibregl.Map | null>(null);
   const [failed, setFailed] = useState(false);
@@ -254,11 +246,13 @@ export default function CrimeMap(props: Props) {
     m.touchZoomRotate.disableRotation();
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 
-    // The wheel belongs to the page until someone clicks the map.
+    // Pinching always zooms the map. Scrolling belongs to the page until someone clicks the map.
+    pinchToZoom(m);
     const box = m.getContainer();
-    const hold = () => m.scrollZoom.enable();
-    const release = () => { if (!live.current.wide) m.scrollZoom.disable(); };
-    release();
+    let held = false;
+    const hold = () => { held = true; };
+    const release = () => { held = false; };
+    m.getCanvasContainer().addEventListener("wheel", (e) => { if (!e.ctrlKey && !e.metaKey && !held && !live.current.wide) e.stopPropagation(); }, { capture: true, passive: true });
     box.addEventListener("pointerdown", hold);
     box.addEventListener("pointerleave", release);
 
@@ -271,36 +265,6 @@ export default function CrimeMap(props: Props) {
     const report = () => {
       const b = m.getBounds();
       live.current.onBounds({ west: b.getWest(), south: b.getSouth(), east: b.getEast(), north: b.getNorth() });
-    };
-
-    const markers = new Map<string, maplibregl.Marker>();
-    const drawClusters = () => {
-      const street = m.getZoom() >= STREET_ZOOM;
-      const sourceId = street ? "places" : "incidents";
-      if (!m.getSource(sourceId) || !m.isSourceLoaded(sourceId)) return;
-      const keep = new Set<string>();
-      if (live.current.mode === "incidents" && !live.current.tracking) {
-        for (const f of m.querySourceFeatures(sourceId)) {
-          if (street ? f.properties.total < 2 : !f.properties.cluster) continue;
-          const id = (street ? f.properties.key : f.properties.cluster_id) as string | number;
-          const counts = GROUPS.map((g) => f.properties[g.id] as number);
-          // Ids are reused when the data changes, so the counts are part of the key.
-          const key = `${id}:${counts.join("-")}`;
-          keep.add(key);
-          if (markers.has(key)) continue;
-          const at = (f.geometry as GeoJSON.Point).coordinates as [number, number];
-          const element = clusterElement(counts, street ? "Show details" : "Zoom in", async () => {
-            if (live.current.placing) { live.current.onPin({ lng: at[0], lat: at[1] }); return; }
-            if (street) { live.current.onIncidents(placeIds.current.get(String(id)) ?? []); return; }
-            const source = m.getSource("incidents") as maplibregl.GeoJSONSource;
-            m.easeTo({ center: at, zoom: (await source.getClusterExpansionZoom(Number(id))) + 0.3 });
-          });
-          markers.set(key, new maplibregl.Marker({ element }).setLngLat(at).addTo(m));
-        }
-      }
-      for (const [key, marker] of markers) {
-        if (!keep.has(key)) { marker.remove(); markers.delete(key); }
-      }
     };
 
     m.on("load", () => {
@@ -316,14 +280,9 @@ export default function CrimeMap(props: Props) {
       m.addSource("incidents", {
         type: "geojson",
         data: EMPTY,
-        cluster: true,
-        clusterRadius: 48,
-        clusterMaxZoom: STREET_ZOOM - 1,
-        clusterProperties: Object.fromEntries(
-          GROUPS.map((g) => [g.id, ["+", ["case", ["==", ["get", "group"], g.id], 1, 0]]]),
-        ),
       });
       m.addImage("shield", shield(), { pixelRatio: 2 });
+      m.addImage("onward", arrow(), { pixelRatio: 2 });
       m.addImage("crime-scene", cross(), { pixelRatio: 2 });
       m.addImage("camera-real", cameraBadge("#171717", "#fff"), { pixelRatio: 2 });
       m.addImage("camera-placeholder", cameraBadge("#fff", "#737373"), { pixelRatio: 2 });
@@ -379,17 +338,18 @@ export default function CrimeMap(props: Props) {
         paint: { "fill-extrusion-color": "#d4d4d4", "fill-extrusion-height": ["coalesce", ["get", "render_height"], 6], "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0], "fill-extrusion-opacity": 0.75 },
       }, firstLabel);
 
-      // Movements: round dots on a white bed, so they stay readable over any street.
+      // Movements: a line with arrows along it on a white bed, so they stay readable over any street. Dots are the way still ahead.
       const bed: maplibregl.LineLayerSpecification["layout"] = { "line-cap": "round", "line-join": "round" };
       m.addLayer({ id: "live-trails", type: "line", source: "live-trails", layout: bed, paint: { "line-color": ALERT, "line-width": 2.5, "line-dasharray": [0, 2.6], "line-opacity": 0.4 } });
       m.addLayer({ id: "ahead", type: "line", source: "ahead", layout: bed, paint: { "line-color": "#737373", "line-width": 4, "line-dasharray": [0, 2.4], "line-opacity": 0.55 } });
       m.addLayer({ id: "trail-bed", type: "line", source: "trail", layout: bed, paint: { "line-color": "#fff", "line-width": 10, "line-opacity": 0.9 } });
-      m.addLayer({ id: "trail", type: "line", source: "trail", layout: bed, paint: { "line-color": ALERT, "line-width": 5, "line-dasharray": [0, 2] } });
+      m.addLayer({ id: "trail", type: "line", source: "trail", layout: bed, paint: { "line-color": ALERT, "line-width": 6 } });
+      m.addLayer({ id: "trail-way", type: "symbol", source: "trail", layout: { "symbol-placement": "line", "symbol-spacing": 46, "icon-image": "onward", "icon-size": 0.6, "icon-allow-overlap": true, "icon-ignore-placement": true } });
 
       m.addLayer({ id: "views", type: "fill", source: "views", minzoom: 15, paint: { "fill-color": "#171717", "fill-opacity": ["case", ["get", "seen"], 0.3, 0.14] } });
       const scene: maplibregl.SymbolLayerSpecification["layout"] = { "icon-image": "crime-scene", "icon-size": ["interpolate", ["linear"], ["zoom"], 12, 0.34, 14, 0.5, 17, 0.9], "icon-allow-overlap": true, "icon-ignore-placement": true };
-      m.addLayer({ id: "points", type: "symbol", source: "incidents", maxzoom: STREET_ZOOM, filter: ["!", ["has", "point_count"]], layout: scene });
-      m.addLayer({ id: "places", type: "symbol", source: "places", minzoom: STREET_ZOOM, filter: ["==", ["get", "total"], 1], layout: scene });
+      m.addLayer({ id: "points", type: "symbol", source: "incidents", maxzoom: STREET_ZOOM, layout: scene });
+      m.addLayer({ id: "places", type: "symbol", source: "places", minzoom: STREET_ZOOM, layout: scene });
       // Close in, the heatmap also shows the incidents that make it up.
       m.addLayer({
         id: "heat-points", type: "symbol", source: "density", minzoom: 14.8, layout: { ...scene, visibility: "none" },
@@ -432,6 +392,13 @@ export default function CrimeMap(props: Props) {
         layout: { "text-field": ["to-string", ["get", "n"]], "text-font": ["Noto Sans Bold"], "text-size": 11, "text-allow-overlap": true, "text-ignore-placement": true },
         paint: { "text-color": ["case", ["get", "now"], "#fff", ["get", "reached"], ALERT, "#525252"] },
       });
+      // Names what happened at each stop reached, where there is room.
+      const words: Pick<maplibregl.SymbolLayerSpecification, "layout" | "paint"> = {
+        layout: { "text-field": ["get", "label"], "text-font": ["Noto Sans Bold"], "text-size": 12, "text-max-width": 14, "text-variable-anchor": ["left", "right", "top", "bottom"], "text-radial-offset": 1.5, "text-justify": "auto" },
+        paint: { "text-color": "#0d0d0d", "text-halo-color": "#fff", "text-halo-width": 2 },
+      };
+      m.addLayer({ id: "stop-words", type: "symbol", source: "stops", filter: ["get", "reached"], ...words, layout: { ...words.layout, "symbol-sort-key": ["case", ["get", "now"], 0, 1] } });
+      m.addLayer({ id: "scene-words", type: "symbol", source: "scene", ...words });
       m.addLayer({ id: "scene", type: "symbol", source: "scene", layout: { "icon-image": "crime-scene", "icon-size": 1.35, "icon-allow-overlap": true, "icon-ignore-placement": true } });
       setMap(m);
       live.current.onMap(m);
@@ -457,11 +424,26 @@ export default function CrimeMap(props: Props) {
       // A stray click should not end a replay.
       if (!isTracking) onIncidents([]);
     });
+    const tip = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 14, className: "tip" });
+    /** Says what a mark is before it is clicked. */
+    const tell = (p: maplibregl.Point, at: maplibregl.LngLat) => {
+      const [spot] = live.current.placing || live.current.tracking || touch ? [] : near(p, ["points", "places", "heat-points"], 5);
+      const ids = spot ? placeIds.current.get(spot.properties.key) ?? [String(spot.properties.id)] : [];
+      const incident = ids.length ? live.current.incidents.find((i) => i.id === ids[0]) : undefined;
+      if (!incident) { tip.remove(); return; }
+      const [name, about] = [document.createElement("strong"), document.createElement("span")];
+      name.textContent = incident.offence;
+      about.textContent = `${shortDate(toDay(incident.date))}${incident.time ? `, ${incident.time.slice(0, 5)}` : ""}. Click to watch what happened.`;
+      const box = document.createElement("div");
+      box.append(name, about);
+      tip.setLngLat(at).setDOMContent(box).addTo(m);
+    };
+    m.on("mouseout", () => tip.remove());
     m.on("mousemove", (e) => {
+      tell(e.point, e.lngLat);
       m.getCanvas().style.cursor = live.current.placing ? "crosshair" : near(e.point, ["points", "places", "heat-points", "stations", "cameras", "stretches"], 5).length ? "pointer" : "";
     });
     m.on("moveend", report);
-    m.on("render", drawClusters);
 
     return () => {
       box.removeEventListener("pointerdown", hold);
@@ -528,11 +510,6 @@ export default function CrimeMap(props: Props) {
   useEffect(() => {
     if (map) map.getCanvas().style.cursor = placing ? "crosshair" : "";
   }, [map, placing]);
-
-  useEffect(() => {
-    if (!map) return;
-    if (wide) map.scrollZoom.enable(); else map.scrollZoom.disable();
-  }, [map, wide]);
 
   useEffect(() => {
     if (!map || !focus) return;

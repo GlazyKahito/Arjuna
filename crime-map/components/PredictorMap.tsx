@@ -7,6 +7,7 @@ import { blackAndWhite } from "@/lib/basemap";
 import type { Camera } from "@/lib/cameras";
 import { ALERT, MAP_BOUNDS, MAP_STYLE } from "@/lib/config";
 import type { Prediction, Seen } from "@/lib/engine";
+import { pinchToZoom } from "@/lib/pinch";
 
 maplibregl.setWorkerUrl(new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).toString());
 
@@ -31,6 +32,7 @@ export default function PredictorMap({ cameras, seen, result, onPick }: Props) {
       queueMicrotask(() => setFailed(true));
       return;
     }
+    pinchToZoom(m);
     m.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
     m.on("load", () => {
       for (const id of ["area", "trail", "cams"]) m.addSource(id, { type: "geojson", data: collect([]) });

@@ -1,13 +1,14 @@
 "use client";
 
-import { ChevronLeft, ChevronRight, ImageOff, Maximize2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight, ImageOff } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { DRAWN_IMAGES } from "@/lib/config";
 import { clockAt, longDate, shortDate, toDay } from "@/lib/dates";
 import type { StillRequest } from "@/lib/still";
 import type { Track } from "@/lib/track";
 import type { Incident } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { Film } from "./Film";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "./ui/dialog";
 
@@ -42,7 +43,7 @@ function useImage(source: string | StillRequest): { url: string | null; failed: 
   return state.key === key ? state : { url: null, failed: false };
 }
 
-const describe = (shot: Shot) => `${typeof shot.source === "string" ? "Camera image" : "Simulated camera image"}, ${shot.clock}: ${shot.title}. ${shot.from}, ${shot.street}.`;
+const describe = (shot: Shot) => `${typeof shot.source === "string" ? "Camera image" : "Simulated camera footage"}, ${shot.clock}: ${shot.title}. ${shot.from}, ${shot.street}.`;
 
 function Picture({ shot, className }: { shot: Shot; className?: string }) {
   const { url, failed } = useImage(shot.source);
@@ -60,26 +61,15 @@ function Picture({ shot, className }: { shot: Shot; className?: string }) {
   );
 }
 
-/** An image in the timeline. Opens the viewer. */
-export function StillButton({ shot, onOpen, className }: { shot: Shot; onOpen: () => void; className?: string }) {
-  return (
-    <button type="button" onClick={onOpen} aria-label={`Enlarge image: ${shot.title}`} className={cn("group/still relative block w-full overflow-hidden rounded-[10px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring", className)}>
-      <Picture shot={shot} />
-      <span className="absolute top-2 right-2 rounded-sm bg-black/60 p-1.5 text-white opacity-0 group-hover/still:opacity-100 group-focus-visible/still:opacity-100"><Maximize2 className="size-3.5" /></span>
-    </button>
-  );
-}
-
-/** The image for the step now playing, over the map on a phone, where the timeline is out of sight. */
-export function StepStill({ incident, track, step }: { incident: Incident; track: Track; step: number }) {
-  const shots = useMemo(() => shotsOf(incident, track), [incident, track]);
-  const shot = shots.find((s) => s.step === step);
-  return shot ? <div className="absolute top-2 left-2 z-3 hidden w-44 overflow-hidden rounded-md shadow-(--raise) max-[760px]:block"><Picture shot={shot} /></div> : null;
+/** The film of a simulated step, or the real image of a recorded one. */
+export function Moving({ shot, paused, secondNow, className }: { shot: Shot; paused?: boolean; secondNow?: () => number | null; className?: string }) {
+  if (typeof shot.source === "string") return <Picture shot={shot} className={className} />;
+  return <Film request={shot.source} label={describe(shot)} paused={paused} secondNow={secondNow} className={className} />;
 }
 
 type ViewerProps = { shots: Shot[]; index: number; incident: Incident; onIndex: (index: number) => void; onClose: () => void };
 
-/** All of a case's images, one at a time, with the arrow keys or the strip below. */
+/** All of a case's footage, one at a time, with the arrow keys or the strip below. */
 export function StillViewer({ shots, index, incident, onIndex, onClose }: ViewerProps) {
   const shot = shots[index];
   const strip = useRef<HTMLOListElement>(null);
@@ -95,15 +85,15 @@ export function StillViewer({ shots, index, incident, onIndex, onClose }: Viewer
           <DialogTitle className="text-base">{shot.title}</DialogTitle>
           <DialogDescription>{shot.detail}</DialogDescription>
         </div>
-        <Picture shot={shot} className="rounded-md" />
+        <Moving shot={shot} className="rounded-md" />
         <div className="flex items-center gap-3">
           <p className="min-w-0 flex-1">
             <strong className="num font-semibold">{shot.clock}</strong>, {longDate(toDay(incident.date))}
             <span className="block truncate text-xs text-muted-foreground">{shot.from}, {shot.street}</span>
           </p>
           <span className="num text-xs text-muted-foreground">{index + 1} of {shots.length}</span>
-          <Button variant="outline" size="icon" aria-label="Previous image" disabled={index === 0} onClick={() => go(-1)}><ChevronLeft /></Button>
-          <Button variant="outline" size="icon" aria-label="Next image" disabled={index === shots.length - 1} onClick={() => go(1)}><ChevronRight /></Button>
+          <Button variant="outline" size="icon" aria-label="Previous" disabled={index === 0} onClick={() => go(-1)}><ChevronLeft /></Button>
+          <Button variant="outline" size="icon" aria-label="Next" disabled={index === shots.length - 1} onClick={() => go(1)}><ChevronRight /></Button>
         </div>
         <ol ref={strip} className="flex gap-2 overflow-x-auto p-1 [scrollbar-width:thin]">
           {shots.map((s, i) => (
