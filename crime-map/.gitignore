@@ -47,3 +47,6 @@ next-env.d.ts
 # videos made by scripts/make_footage.py and scripts/make_crime_footage.py, and their downloads
 /public/footage/
 /.footage-src/
+
+# what operators did in the camera demo
+/demo/audit.log

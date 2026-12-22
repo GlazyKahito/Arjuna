@@ -3,6 +3,7 @@ import { WEEKEND, WORKDAYS, type Field, type FilterState } from "./filters.ts";
 import { byHour, rank } from "./stats.ts";
 import { shortDate, toDay } from "./dates.ts";
 import type { Show } from "./ask.ts";
+import { STAGES, stageOf } from "./stages.ts";
 import type { Incident } from "./types.ts";
 
 const n = (v: number) => v.toLocaleString("en");
@@ -38,6 +39,7 @@ export function scopeText(f: FilterState, where: string, days: number): string {
   return [
     where,
     f.station && `recorded by ${f.station} station`,
+    f.stage && `at the stage "${f.stage}"`,
     f.hours && `between ${hourText(f.hours[0])} and ${hourText(f.hours[1])}`,
     f.weekdays.length > 0 && `on ${weekdaysText(f.weekdays)}`,
     `in the last ${days === 1 ? "day" : `${days} days`}`,
@@ -111,6 +113,17 @@ export function answer(show: Show, by: Field, facts: Facts): { lead: string; res
     const known = counted.filter((i) => i.detected !== null);
     const yes = known.filter((i) => i.detected).length;
     if (known.length) return { lead: `${Math.round((yes / known.length) * 100)}% are detected: ${n(yes)} of ${n(known.length)}.`, rest: join(known.length < total && outOf, few) };
+  }
+  if (show === "stage") {
+    const stages = STAGES.map((stage) => ({ stage, count: counted.filter((i) => stageOf(i) === stage).length })).filter((s) => s.count).sort((a, b) => b.count - a.count);
+    const staged = stages.reduce((a, s) => a + s.count, 0);
+    if (staged) {
+      const [top, ...rest] = stages;
+      return {
+        lead: `Most stand at “${top.stage}”: ${n(top.count)} of ${n(staged)}.`,
+        rest: join(rest.length > 0 && `Then ${listed(rest.map((s) => `${n(s.count)} at “${s.stage}”`))}.`, staged < total && outOf, few),
+      };
+    }
   }
   if (show === "suspects") return { lead: `${base[0].toUpperCase()}${base.slice(1)}`, rest: facts.followed ? `The latest ${facts.followed === 1 ? "one is a red dot" : `${facts.followed} are red dots`} on the map.` : "None of these suspects is being followed on the map." };
   if (show === "list") {

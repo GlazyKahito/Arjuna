@@ -1,5 +1,6 @@
 import { PLACE } from "./config.ts";
 import { TIMES, WEEKEND, WORKDAYS, plain, type Field, type FilterState } from "./filters.ts";
+import { solved, type Stage } from "./stages.ts";
 import type { Group } from "./types.ts";
 
 /*
@@ -9,8 +10,9 @@ import type { Group } from "./types.ts";
  */
 
 export type Found = { kind: "Street" | "Neighbourhood" | "Police station" | "Landmark"; name: string };
-export type Show = "count" | "where" | "when" | "trend" | "what" | "status" | "suspects" | "list";
-export type Vocabulary = { places: Found[]; offences: string[]; cases: string[] };
+export type Show = "count" | "where" | "when" | "trend" | "what" | "status" | "stage" | "suspects" | "list";
+/** `stages` is false when the records have no investigation stages. */
+export type Vocabulary = { places: Found[]; offences: string[]; cases: string[]; stages?: boolean };
 export type Reading = {
   /** Only the filters the question names. */
   part: Partial<FilterState>;
@@ -36,7 +38,7 @@ const STOP = new Set(`a an the of in on at by to for from with and or is are was
  happen happens happened happening occur occurred take takes place taken place crime crimes incident incidents case cases record records report reports reported recorded
  near nearby around close next beside inside within between during after before recent recently over about into through up down out only just also but now same
  most more less than common often usually still today's police station stations area areas street streets road roads neighbourhood neighbourhoods map mapped view
- time times hour hours week weeks month months happening currently if so vs versus against people person ${plain(PLACE)} mumbai`.split(/\s+/));
+ time times hour hours week weeks month months happening currently if so vs versus against people person fir firs registered lodged accused complaint complaints ${plain(PLACE)} mumbai`.split(/\s+/));
 
 /** Too common in place names to point at one place. */
 const GENERIC = new Set("hospital school bank park garden temple mandir market college church clinic lane marg nagar colony ground home court centre center mosque masjid shop shops highway east west north south link campus university library nursing medical store stores bus train truck metro office post state health care railway flyover children child table open general central new old big city".split(" "));
@@ -62,11 +64,23 @@ const OFFENCES: [RegExp, RegExp][] = [
   [/\b(thefts?|stolen|stealing|steal)\b/, /^theft/i],
 ];
 const GROUP_WORDS: [RegExp, Group][] = [[/\b(violent|violence|against people|against persons?)\b/, "people"], [/\bproperty\b/, "property"]];
+/** Words for where a case stands. Plain "FIRs registered" means every case, so only "just registered" picks that stage. */
+const STAGE_WORDS: [RegExp, Stage][] = [
+  [/\b(firs? (is |was |were |has |have |had )?(been )?not (yet )?(registered|filed|lodged)|no firs?( (yet|registered|filed|lodged))?|without (an? )?firs?|(not |un)registered|preliminary enquir(y|ies)|(awaiting|pending) (an? )?firs?)\b/, "FIR not registered"],
+  [/\b(closed (as )?undetected|undetected (and )?closed|a summary (cases?|reports?|filed)|closed without (an? )?arrests?)\b/, "Closed, undetected"],
+  [/\b((awaiting|pending|waiting for|before)( an?| the)? charge ?sheets?|(at|in) the arrest stage)\b/, "Accused arrested"],
+  [/\b(charge ?sheets?( ((is|are|was|were|has been|have been) )?(filed|submitted))?|charge ?sheeted)\b/, "Charge-sheet filed"],
+  [/\b((in|at|before|reached|gone to|went to) (the )?courts?|(on|under|undergoing|facing|in|at) trials?|trials?( in court)?|court cases?|sub judice)\b/, "Trial in court"],
+  [/\b(suspects? ((is|are|was|were|has been|have been) )?(identified|named|known|traced|found)|(identified|named|known) suspects?|with (a |the |known )?suspects?( (identified|named|known|traced|found))?)\b/, "Suspect identified"],
+  [/\b((under|being|in|pending) investigation|being investigated|investigation (pending|on ?going|in progress|underway|under way))\b/, "Under investigation"],
+  [/\b((just|only|newly|freshly) registered|(at|in) the fir stage)\b/, "FIR registered"],
+];
 const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 const SHOWS: [RegExp, Show, Field?][] = [
   [/\b(where|when|what) (was|is) (the )?(last|latest|newest|most recent)\b|^ (the )?last $/, "list"],
   [/\b(suspects?|at large|on the run|who is wanted|most wanted|wanted (men|man|people|persons?))\b/, "suspects"],
-  [/\b(detection rate|(share|percentage|percent|proportion|how many|how much)( (?!not\b|never\b|\w+nt\b)\w+){0,6} (solved|detected|cleared)|(share|percentage|percent|proportion)( \w+){0,6} (unsolved|undetected|uncleared))\b/, "status"],
+  [/\b((what|which) stages?|stages?|by stage|stage ?wise|how far along|progress|investigation status|status of (the )?(investigations?|cases?))\b/, "stage"],
+  [/\b(detection rate|(share|percentage|percent|proportion|how many|how much)( (?!not\b|never\b|\w+nt\b)\w+){0,6} (solved|detected|cleared|arrested)|(share|percentage|percent|proportion)( \w+){0,6} (unsolved|undetected|uncleared))\b/, "status"],
   [/\b(which|what|worst|busiest|most common) (police )?stations?\b/, "where", "station"],
   [/\b(which|what|worst|busiest|most common) (areas?|neighbourhoods?|neighborhoods?|parts?)\b/, "where", "area"],
   [/\b(where|hot ?spots?|(which|what|worst|busiest|most common) (streets?|roads?|lanes?))\b/, "where", "street"],
@@ -101,7 +115,8 @@ const NUMBERS: Record<string, string> = { one: "1", two: "2", three: "3", four: 
 
 const clock = (hour: string, half?: string) => { const h = +hour; return half ? (h % 12) + (half === "pm" ? 12 : 0) : h; };
 
-export function readQuestion(question: string, { places, offences, cases }: Vocabulary): Reading {
+export function readQuestion(question: string, vocabulary: Vocabulary): Reading {
+  const { places, offences, cases } = vocabulary;
   const part: Partial<FilterState> = {};
   const unused: string[] = [];
   const typed = question.trim().toLowerCase();
@@ -207,10 +222,16 @@ export function readQuestion(question: string, { places, offences, cases }: Voca
   if (part.offence && part.groups) { unused.push(part.groups.includes("people") ? "violent" : "property"); delete part.groups; }
 
   text = text.replace(/ +/g, " ");
+  // Stages first, as several of them hold words that mean something else alone, such as "not", "suspect" or "undetected".
+  for (const [words, stage] of STAGE_WORDS) {
+    const m = take(words);
+    if (!m) continue;
+    if (part.stage) unused.push(m[0].trim()); else part.stage = stage;
+  }
   // The status is read before "cases" is used up. A question about the share of solved cases is not a filter.
   if (!SHOWS.some(([words, kind]) => kind === "status" && words.test(text))) {
-    if (take(/\b((not|never|arent|isnt|wasnt|werent)( yet| been| still)* (solved|detected|cleared)|undetected|unsolved|uncleared|pending|open (cases?|crimes?|incidents?)|(cases?|crimes?|incidents?)( are| is)?( still)? open|still open)\b/)) part.detected = "no";
-    else if (take(/\b(detected|solved|cleared|closed (cases?|crimes?|incidents?))\b/)) part.detected = "yes";
+    if (take(/\b((not|never|arent|isnt|wasnt|werent)( yet| been| still)* (solved|detected|cleared)|undetected|unsolved|uncleared|pending|open (cases?|crimes?|incidents?)|(cases?|crimes?|incidents?)( are| is)?( still)? open|still open|(not|never)( yet| been)* (arrested|caught)|no ?(one|body) (was |has been )?(arrested|caught)|no arrests?|without (an? )?arrests?)\b/)) part.detected = "no";
+    else if (take(/\b(detected|solved|cleared|closed (cases?|crimes?|incidents?)|((accused|suspects?|culprits?|thie(f|ves)) )?((was|were|been|got|has been|have been) )?(arrested|caught|nabbed)|arrests?( made)?)\b/)) part.detected = "yes";
   }
   const cannot = CANNOT.find(([words]) => words.test(text))?.[1] ?? null;
   let show: Show | null = null;
@@ -222,6 +243,8 @@ export function readQuestion(question: string, { places, offences, cases }: Voca
     if (show === null) { show = kind; by = field ?? by; text = text.replace(words, " "); } else if (kind === "count") text = text.replace(words, " ");
   }
   if (show === "suspects") part.detected = "no";
+  // A stage says whether the case is solved, so a status that says otherwise gives way to it.
+  if (part.stage && part.detected && solved(part.stage) !== (part.detected === "yes")) delete part.detected;
 
   const parts = TIMES.map(({ label }) => Boolean(take(new RegExp(`\\b(${label.toLowerCase()}(s|time)?${label === "Night" ? "|tonight|midnight" : ""})\\b`))));
   const first = parts.findIndex((said, i) => said && !parts.at(i - 1));
@@ -251,7 +274,9 @@ export function readQuestion(question: string, { places, offences, cases }: Voca
 
   // A crime the records do not hold must not come back as a count of everything.
   const missing = part.offence ? null : left.length > 0 && (text.match(OTHER_CRIMES) ?? OFFENCES.map(([words]) => text.match(words)).find(Boolean));
-  const why = cannot ?? (missing ? `These records have nothing called “${missing[0].trim()}”.` : null);
+  const why = cannot
+    ?? ((part.stage || show === "stage") && vocabulary.stages === false ? "These records have no investigation stages. Ask whether cases are detected instead." : null)
+    ?? (missing ? `These records have nothing called “${missing[0].trim()}”.` : null);
   // "At night?" or "in Tilak Nagar" on its own adds to the question before it.
   const refine = follows || (short && !part.offence && !part.groups && (!place || /^ (in|on|near|at|around) /.test(whole)));
   // "Good morning" names a time of day and nothing to count.
